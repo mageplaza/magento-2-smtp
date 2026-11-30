@@ -21,6 +21,7 @@
 
 namespace Mageplaza\Smtp\Controller\AbandonedCart;
 
+use Exception;
 use Magento\Checkout\Model\Session as CheckoutSession;
 use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\App\Action\Action;
@@ -29,7 +30,9 @@ use Magento\Framework\App\ResponseInterface;
 use Magento\Framework\Controller\ResultInterface;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Framework\Stdlib\DateTime\DateTime;
 use Magento\Quote\Model\Quote;
+use Magento\Quote\Model\ResourceModel\Quote as QuoteResource;
 use Magento\Quote\Model\ResourceModel\Quote\Collection;
 use Magento\Store\Model\StoreManagerInterface;
 use Mageplaza\Smtp\Helper\Data;
@@ -41,6 +44,8 @@ use Mageplaza\Smtp\Model\AbandonedCartToken;
  */
 class Recover extends Action
 {
+    const TOKEN_LIFETIME = 604800;
+
     /**
      * @var Data
      */
@@ -74,6 +79,16 @@ class Recover extends Action
     protected $noticeMessage = '';
 
     /**
+     * @var QuoteResource
+     */
+    protected $quoteResource;
+
+    /**
+     * @var DateTime
+     */
+    protected $dateTime;
+
+    /**
      * Recover constructor.
      *
      * @param Context $context
@@ -82,6 +97,8 @@ class Recover extends Action
      * @param StoreManagerInterface $storeManager
      * @param CustomerSession $customerSession
      * @param CheckoutSession $checkoutSession
+     * @param QuoteResource $quoteResource
+     * @param DateTime $dateTime
      */
     public function __construct(
         Context $context,
@@ -89,8 +106,12 @@ class Recover extends Action
         Collection $quoteCollection,
         StoreManagerInterface $storeManager,
         CustomerSession $customerSession,
-        CheckoutSession $checkoutSession
+        CheckoutSession $checkoutSession,
+        QuoteResource $quoteResource,
+        DateTime $dateTime
     ) {
+        $this->quoteResource   = $quoteResource;
+        $this->dateTime        = $dateTime;
         $this->helperData      = $helperData;
         $this->quoteCollection = $quoteCollection;
         $this->storeManager    = $storeManager;
@@ -149,7 +170,26 @@ class Recover extends Action
             throw new LocalizedException(__('An error occurred while recovering your cart.'));
         }
 
+        if ((int) strtotime((string) $quote->getUpdatedAt()) + self::TOKEN_LIFETIME < $this->dateTime->gmtTimestamp()) {
+            throw new LocalizedException(__('This link has expired or has already been used.'));
+        }
+
         $customerId = (int) $quote->getCustomerId();
+
+        if ($customerId
+            && $this->customerSession->isLoggedIn()
+            && (int) $this->customerSession->getId() !== $customerId
+        ) {
+            $this->noticeMessage = __('Please login with %1', $quote->getCustomerEmail());
+
+            return false;
+        }
+
+        try {
+            $this->quoteResource->save($quote->setData('mp_smtp_ace_token', null));
+        } catch (Exception $e) {
+            throw new LocalizedException(__('An error occurred while recovering your cart.'));
+        }
 
         if (!$customerId) {
             $this->checkoutSession->setQuoteId($quote->getId());
@@ -165,10 +205,6 @@ class Recover extends Action
             }
 
             $this->customerSession->regenerateId();
-        } elseif ((int) $this->customerSession->getId() !== $customerId) {
-            $this->noticeMessage = __('Please login with %1', $quote->getCustomerEmail());
-
-            return false;
         }
 
         return true;
@@ -200,10 +236,11 @@ class Recover extends Action
         $quote = $this->quoteCollection
             ->addFieldToFilter('entity_id', (int) $quoteId)
             ->getFirstItem();
-        if (!$quote->getId()
-            || !hash_equals((string) $quote->getData('mp_smtp_ace_token'), $abandonedCartToken)
-        ) {
+        if (!$quote->getId()) {
             throw new LocalizedException(__('The link is not available for your use'));
+        }
+        if (!hash_equals((string) $quote->getData('mp_smtp_ace_token'), $abandonedCartToken)) {
+            throw new LocalizedException(__('This link has expired or has already been used.'));
         }
 
         return $quote;

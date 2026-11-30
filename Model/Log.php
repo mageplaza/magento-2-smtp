@@ -55,6 +55,7 @@ use Mageplaza\Smtp\Model\EmailSentFlagUpdater;
 class Log extends AbstractModel
 {
     const MIME_MAX_DEPTH = 5;
+    const MASKED_SECRET  = '******';
 
     /**
      * @var TransportBuilder
@@ -195,7 +196,7 @@ class Log extends AbstractModel
                 $content = quoted_printable_decode($content);
             }
 
-            $content                  = htmlspecialchars($content);
+            $content                  = htmlspecialchars($this->maskSecretLinks($content));
             $this->pendingAttachments = $parts['attachments'];
         } else {
             $headers = $message->getHeaders();
@@ -234,9 +235,9 @@ class Log extends AbstractModel
 
             $body = $message->getBodyHtml();
             if (is_object($body)) {
-                $content = htmlspecialchars($body->getRawContent());
+                $content = htmlspecialchars($this->maskSecretLinks($body->getRawContent()));
             } else {
-                $content = htmlspecialchars($message->getBody()->getRawContent());
+                $content = htmlspecialchars($this->maskSecretLinks($message->getBody()->getRawContent()));
             }
         }
 
@@ -297,9 +298,9 @@ class Log extends AbstractModel
         $textBody = method_exists($message, 'getTextBody') ? $message->getTextBody() : null;
 
         if ($htmlBody) {
-            $content = htmlspecialchars($htmlBody);
+            $content = htmlspecialchars($this->maskSecretLinks((string) $htmlBody));
         } elseif ($textBody) {
-            $content = htmlspecialchars($textBody);
+            $content = htmlspecialchars($this->maskSecretLinks((string) $textBody));
         }
 
         $this->pendingAttachments = $this->extractSymfonyAttachments($message);
@@ -311,6 +312,23 @@ class Log extends AbstractModel
         $this->save();
 
         $this->saveAttachments();
+    }
+
+    /**
+     * @param string $content
+     *
+     * @return string
+     */
+    private function maskSecretLinks($content)
+    {
+        return preg_replace(
+            [
+                '/([?&;](?:token|key)=)[^&"\'\s<>#]+/i',
+                '/(\/(?:token|key)\/)[^\/"\'\s<>?#&]+/i',
+            ],
+            '$1' . self::MASKED_SECRET,
+            (string) $content
+        );
     }
 
     /**
