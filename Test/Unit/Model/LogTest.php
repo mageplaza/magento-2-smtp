@@ -640,6 +640,38 @@ class LogTest extends TestCase
         $this->assertSame(htmlspecialchars('<p>Hi</p>'), $log->getEmailContent());
     }
 
+    public function testSaveLogSymfonyMasksSecretLinks(): void
+    {
+        $html    = '<a href="https://s.test/customer/account/createPassword/?token=RESETTOKEN">Reset</a>'
+            . ' https://s.test/admin/auth/resetpassword/?id=1&amp;token=ADMINTOKEN&x=1'
+            . ' https://s.test/customer/account/confirm/?id=5&key=CONFIRMKEY'
+            . ' https://s.test/mpsmtp/abandonedcart/recover/token/CARTTOKEN_MTI=/'
+            . ' https://s.test/page?keyword=keep';
+        $message = $this->createSymfonyMessage('S', [], [], [], [], $html, null);
+
+        $log = $this->createLog();
+        $log->saveLogSymfony($message, Status::STATUS_SUCCESS);
+
+        $content = htmlspecialchars_decode($log->getEmailContent());
+        foreach (['RESETTOKEN', 'ADMINTOKEN', 'CONFIRMKEY', 'CARTTOKEN'] as $secret) {
+            $this->assertStringNotContainsString($secret, $content);
+        }
+        $this->assertStringContainsString('createPassword/?token=******"', $content);
+        $this->assertStringContainsString('token=******&x=1', $content);
+        $this->assertStringContainsString('recover/token/******/', $content);
+        $this->assertStringContainsString('keyword=keep', $content);
+    }
+
+    public function testSaveLogMasksSecretLinksInTextBody(): void
+    {
+        $message = $this->createSymfonyMessage('S', [], [], [], [], null, 'Reset: https://s.test/x?token=PLAIN');
+
+        $log = $this->createLog();
+        $log->saveLogSymfony($message, Status::STATUS_SUCCESS);
+
+        $this->assertSame('Reset: https://s.test/x?token=******', $log->getEmailContent());
+    }
+
     public function testSaveLogSymfonyFallsBackToTextBodyWhenHtmlAbsent(): void
     {
         $message = $this->createSymfonyMessage('S', [], [], [], [], null, 'Plain <text>');
