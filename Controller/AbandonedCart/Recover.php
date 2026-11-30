@@ -174,13 +174,22 @@ class Recover extends Action
             throw new LocalizedException(__('This link has expired or has already been used.'));
         }
 
+        $customerId = (int) $quote->getCustomerId();
+
+        if ($customerId
+            && $this->customerSession->isLoggedIn()
+            && (int) $this->customerSession->getId() !== $customerId
+        ) {
+            $this->noticeMessage = __('Please login with %1', $quote->getCustomerEmail());
+
+            return false;
+        }
+
         try {
             $this->quoteResource->save($quote->setData('mp_smtp_ace_token', null));
         } catch (Exception $e) {
             throw new LocalizedException(__('An error occurred while recovering your cart.'));
         }
-
-        $customerId = (int) $quote->getCustomerId();
 
         if (!$customerId) {
             $this->checkoutSession->setQuoteId($quote->getId());
@@ -196,10 +205,6 @@ class Recover extends Action
             }
 
             $this->customerSession->regenerateId();
-        } elseif ((int) $this->customerSession->getId() !== $customerId) {
-            $this->noticeMessage = __('Please login with %1', $quote->getCustomerEmail());
-
-            return false;
         }
 
         return true;

@@ -50,7 +50,7 @@ class RecoverTest extends TestCase
 
     private CustomerSession&MockObject $customerSession;
 
-    private function buildController(Quote $quote): Recover
+    private function buildController(Quote $quote, ?int $loggedInCustomerId = null): Recover
     {
         $helper = $this->createMock(Data::class);
         $helper->method('isEnableEmailMarketing')->willReturn(true);
@@ -69,7 +69,8 @@ class RecoverTest extends TestCase
 
         $this->quoteResource   = $this->createMock(QuoteResource::class);
         $this->customerSession = $this->createMock(CustomerSession::class);
-        $this->customerSession->method('isLoggedIn')->willReturn(false);
+        $this->customerSession->method('isLoggedIn')->willReturn($loggedInCustomerId !== null);
+        $this->customerSession->method('getId')->willReturn($loggedInCustomerId);
         $this->customerSession->method('loginById')->willReturn(true);
 
         $controller = $this->getMockBuilder(Recover::class)
@@ -151,5 +152,26 @@ class RecoverTest extends TestCase
 
         $this->expectExceptionMessage('An error occurred while recovering your cart.');
         $controller->recover($this->link());
+    }
+
+    public function testOtherLoggedInAccountDoesNotBurnLink(): void
+    {
+        $quote      = $this->buildQuote(3600);
+        $controller = $this->buildController($quote, 99);
+        $this->quoteResource->expects($this->never())->method('save');
+        $this->customerSession->expects($this->never())->method('loginById');
+
+        $this->assertFalse($controller->recover($this->link()));
+        $this->assertSame(self::TOKEN, $quote->getData('mp_smtp_ace_token'));
+    }
+
+    public function testOwnerAlreadyLoggedInRotatesToken(): void
+    {
+        $quote      = $this->buildQuote(3600);
+        $controller = $this->buildController($quote, 7);
+        $this->quoteResource->expects($this->once())->method('save');
+        $this->customerSession->expects($this->never())->method('loginById');
+
+        $this->assertTrue($controller->recover($this->link()));
     }
 }
