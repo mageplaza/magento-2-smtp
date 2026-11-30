@@ -279,3 +279,4 @@ resolve failed,resolve failed
 "Are you sure to resend selected log(s)? The HTML content and any attachment stored with each log entry are sent again.","Are you sure to resend selected log(s)? The HTML content and any attachment stored with each log entry are sent again."
 "This abandoned cart no longer exists.","This abandoned cart no longer exists."
 "This email log no longer exists.","This email log no longer exists."
+"Please enter the password to test a host, port or username that has not been saved.","Please enter the password to test a host, port or username that has not been saved."
