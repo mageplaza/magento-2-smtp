@@ -109,14 +109,7 @@ class Data extends AbstractData
      */
     public function getPassword($storeId = null, $decrypt = true)
     {
-        if ($storeId || $storeId = $this->_request->getParam('store')) {
-            $password = $this->getSmtpConfig('password', $storeId);
-        } elseif ($websiteCode = $this->_request->getParam('website')) {
-            $passwordPath = self::CONFIG_MODULE_PATH . '/' . self::CONFIG_GROUP_SMTP . '/password';
-            $password     = $this->getConfigValue($passwordPath, $websiteCode, ScopeInterface::SCOPE_WEBSITE);
-        } else {
-            $password = $this->getSmtpConfig('password');
-        }
+        $password = $this->getSmtpConfigByRequestScope('password', $storeId);
 
         if ($decrypt) {
             /** @var EncryptorInterface $encryptor */
@@ -126,6 +119,26 @@ class Data extends AbstractData
         }
 
         return $password;
+    }
+
+    /**
+     * @param string $code
+     * @param null $storeId
+     *
+     * @return mixed
+     */
+    public function getSmtpConfigByRequestScope($code, $storeId = null)
+    {
+        if ($storeId || $storeId = $this->_request->getParam('store')) {
+            return $this->getSmtpConfig($code, $storeId);
+        }
+        if ($websiteCode = $this->_request->getParam('website')) {
+            $path = self::CONFIG_MODULE_PATH . '/' . self::CONFIG_GROUP_SMTP . '/' . $code;
+
+            return $this->getConfigValue($path, $websiteCode, ScopeInterface::SCOPE_WEBSITE);
+        }
+
+        return $this->getSmtpConfig($code);
     }
 
     /**

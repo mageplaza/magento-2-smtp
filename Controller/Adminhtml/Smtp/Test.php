@@ -144,6 +144,13 @@ class Test extends Action
                 $config['port'] = $params['port'];
             }
             if ($params['password'] === '******') {
+                if (!$this->isSavedSmtpServer($params)) {
+                    $result['content'] = __(
+                        'Please enter the password to test a host, port or username that has not been saved.'
+                    );
+
+                    return $this->getResponse()->representJson(SmtpData::jsonEncode($result));
+                }
                 $config['password'] = $this->smtpDataHelper->getPassword();
             } else {
                 $config['password'] = $params['password'];
@@ -215,5 +222,22 @@ class Test extends Action
         }
 
         return $this->getResponse()->representJson(SmtpData::jsonEncode($result));
+    }
+
+    /**
+     * @param array $params
+     *
+     * @return bool
+     */
+    private function isSavedSmtpServer(array $params): bool
+    {
+        foreach (['host', 'port', 'username'] as $field) {
+            $saved = trim((string) $this->smtpDataHelper->getSmtpConfigByRequestScope($field));
+            if (strcasecmp(trim((string) ($params[$field] ?? '')), $saved) !== 0) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
