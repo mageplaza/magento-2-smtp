@@ -1778,6 +1778,18 @@ class EmailMarketing extends Data
     }
 
     /**
+     * @param string|null $date
+     *
+     * @return string
+     */
+    private function normalizeDate($date)
+    {
+        $parsed = \DateTime::createFromFormat('!Y-m-d', (string) $date);
+
+        return $parsed && $parsed->format('Y-m-d') === $date ? $date : '';
+    }
+
+    /**
      * @param string $daysRange
      * @param string $from
      * @param string $to
@@ -1791,19 +1803,20 @@ class EmailMarketing extends Data
             $from = date('Y-m-d', time() - (int) $daysRange * 24 * 60 * 60);
         }
 
-        $queryExpr = '';
+        $from       = $this->normalizeDate($from);
+        $to         = $this->normalizeDate($to);
+        $connection = $this->resourceConnection->getConnection();
+        $conditions = [];
 
         if ($from) {
-            $queryExpr = new Zend_Db_Expr("DATE({$pre}.created_at) >= '{$from}'");
+            $conditions[] = $connection->quoteInto("DATE({$pre}.created_at) >= ?", $from);
         }
 
         if ($to) {
-            $queryExpr = new Zend_Db_Expr("DATE({$pre}.created_at) <= '{$to}'");
+            $conditions[] = $connection->quoteInto("DATE({$pre}.created_at) <= ?", $to);
         }
 
-        if ($from && $to) {
-            $queryExpr = new Zend_Db_Expr("DATE({$pre}.created_at) >= '{$from}' AND DATE({$pre}.created_at) <= '{$to}'");
-        }
+        $queryExpr = $conditions ? new Zend_Db_Expr(implode(' AND ', $conditions)) : '';
 
         return $queryExpr;
     }

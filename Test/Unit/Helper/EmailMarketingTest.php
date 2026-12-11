@@ -2566,4 +2566,53 @@ class EmailMarketingTest extends TestCase
         $this->assertInstanceOf(DataObject::class, $result);
         $this->assertSame([], $result->getData());
     }
+
+    private function stubQuoteInto(): void
+    {
+        $connection = $this->createMock(AdapterInterface::class);
+        $connection->method('quoteInto')->willReturnCallback(
+            static fn ($text, $value) => str_replace('?', "'" . addslashes((string) $value) . "'", $text)
+        );
+        $resource = $this->createMock(ResourceConnection::class);
+        $resource->method('getConnection')->willReturn($connection);
+        $this->setProperty('resourceConnection', $resource);
+    }
+
+    public function testQueryExprCustomRangeUsesValidDates(): void
+    {
+        $this->stubQuoteInto();
+
+        $expr = $this->helper->queryExpr('custom', '2024-01-01', '2024-02-01', 'e');
+
+        $this->assertSame(
+            "DATE(e.created_at) >= '2024-01-01' AND DATE(e.created_at) <= '2024-02-01'",
+            (string) $expr
+        );
+    }
+
+    public function testQueryExprIgnoresInjectedTo(): void
+    {
+        $this->stubQuoteInto();
+
+        $expr = $this->helper->queryExpr('7', '', "2024-01-01' OR (SELECT SLEEP(5))-- ", 'e');
+
+        $this->assertStringNotContainsString('SLEEP', (string) $expr);
+        $this->assertStringNotContainsString('OR', (string) $expr);
+    }
+
+    public function testQueryExprIgnoresInjectedFromInCustomRange(): void
+    {
+        $this->stubQuoteInto();
+
+        $expr = $this->helper->queryExpr('custom', "2024-01-01' OR 1=1-- ", '2024-02-01');
+
+        $this->assertSame("DATE(main_table.created_at) <= '2024-02-01'", (string) $expr);
+    }
+
+    public function testQueryExprRejectsNonCanonicalDates(): void
+    {
+        $this->stubQuoteInto();
+
+        $this->assertSame('', (string) $this->helper->queryExpr('custom', '2024-1-1', '2024-02-30'));
+    }
 }
