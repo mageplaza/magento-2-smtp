@@ -113,6 +113,9 @@ class EmailMarketing extends Data
     const DELETE_URL          = self::API_URL . '/app/api/v1/checkouts?id=';
     const SYNC_CUSTOMER_URL   = self::API_URL . '/app/api/v1/customers/bulk';
     const SYNC_ORDER_URL      = self::API_URL . '/app/api/v1/orders/bulk';
+    const CONNECT_TIMEOUT     = 2;
+    const REQUEST_TIMEOUT     = 5;
+    const BULK_TIMEOUT        = 120;
     const PROXY_URL           = self::API_URL . '/app/api/v1/proxy/';
 
     /**
@@ -297,6 +300,11 @@ class EmailMarketing extends Data
     protected $isPUT = false;
 
     /**
+     * @var int
+     */
+    protected $timeout = self::REQUEST_TIMEOUT;
+
+    /**
      * @var string
      */
     protected $smtpVersion = '';
@@ -448,6 +456,9 @@ class EmailMarketing extends Data
     public function initCurl()
     {
         $this->_curl = $this->curlFactory->create();
+        $this->_curl->setOption(CURLOPT_CONNECTTIMEOUT, self::CONNECT_TIMEOUT);
+        $this->_curl->setTimeout($this->timeout);
+        $this->timeout = self::REQUEST_TIMEOUT;
 
         if ($this->isPUT) {
             $this->_curl->setOption(CURLOPT_CUSTOMREQUEST, 'PUT');
@@ -1722,6 +1733,8 @@ class EmailMarketing extends Data
      */
     public function syncCustomers($data)
     {
+        $this->timeout = self::BULK_TIMEOUT;
+
         return $this->sendRequest($data, self::SYNC_CUSTOMER_URL, '', '', false, true);
     }
 
@@ -1733,6 +1746,8 @@ class EmailMarketing extends Data
      */
     public function syncOrders($data)
     {
+        $this->timeout = self::BULK_TIMEOUT;
+
         return $this->sendRequest($data, self::SYNC_ORDER_URL, '', '', false, true);
     }
 

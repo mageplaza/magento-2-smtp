@@ -1721,7 +1721,10 @@ class EmailMarketingTest extends TestCase
         $helper->method('setHeaders')->willReturn('{}');
 
         $curl = $this->createMock(Curl::class);
-        $curl->expects($this->once())->method('setOption')->with(CURLOPT_TIMEOUT_MS, 500);
+        $options = [];
+        $curl->method('setOption')->willReturnCallback(function ($o, $v) use (&$options) {
+            $options[$o] = $v;
+        });
         $curl->expects($this->once())->method('post');
 
         $curlFactory = $this->createMock(CurlFactory::class);
@@ -1729,6 +1732,8 @@ class EmailMarketingTest extends TestCase
         $this->setProperty('curlFactory', $curlFactory, $helper);
 
         $helper->sendRequestWithoutWaitResponse(['id' => 1]);
+
+        $this->assertSame(500, $options[CURLOPT_TIMEOUT_MS]);
     }
 
     public function testSendRequestWithoutWaitResponseCatchesExceptionAndLogs(): void
@@ -2253,6 +2258,60 @@ class EmailMarketingTest extends TestCase
 
         $ref = new ReflectionProperty(EmailMarketing::class, 'isPUT');
         $this->assertTrue($ref->getValue($helper));
+    }
+
+    public function testSendRequestBoundsConnectAndTotalTimeout(): void
+    {
+        [$helper, $curl] = $this->createSendRequestHelper();
+        $curl->method('getBody')->willReturn('{"success":true}');
+        $curl->expects($this->once())->method('setTimeout')->with(EmailMarketing::REQUEST_TIMEOUT);
+        $curl->expects($this->once())->method('setOption')
+            ->with(CURLOPT_CONNECTTIMEOUT, EmailMarketing::CONNECT_TIMEOUT);
+
+        $helper->sendRequest([]);
+    }
+
+    public function testDeleteQuoteBoundsConnectAndTotalTimeout(): void
+    {
+        $helper = $this->partialHelper(['getSecretKey', 'getAppID']);
+        $helper->method('getSecretKey')->willReturn('key');
+        $curl   = $this->createMock(Curl::class);
+        $curl->expects($this->once())->method('setTimeout')->with(EmailMarketing::REQUEST_TIMEOUT);
+        $options = [];
+        $curl->method('setOption')->willReturnCallback(function ($o, $v) use (&$options) {
+            $options[$o] = $v;
+        });
+        $curlFactory = $this->createMock(CurlFactory::class);
+        $curlFactory->method('create')->willReturn($curl);
+        $this->setProperty('curlFactory', $curlFactory, $helper);
+
+        $helper->deleteQuote(5, 1);
+
+        $this->assertSame(EmailMarketing::CONNECT_TIMEOUT, $options[CURLOPT_CONNECTTIMEOUT]);
+    }
+
+    public function testBulkSyncUsesLongTimeoutThenResets(): void
+    {
+        $helper = $this->partialHelper(['setHeaders']);
+        $helper->method('setHeaders')->willReturn('{}');
+        $curl = $this->createMock(Curl::class);
+        $curl->method('getBody')->willReturn('{}');
+        $timeouts = [];
+        $curl->method('setTimeout')->willReturnCallback(function ($t) use (&$timeouts) {
+            $timeouts[] = $t;
+        });
+        $curlFactory = $this->createMock(CurlFactory::class);
+        $curlFactory->method('create')->willReturn($curl);
+        $this->setProperty('curlFactory', $curlFactory, $helper);
+
+        $helper->syncCustomers([]);
+        $helper->syncOrders([]);
+        $helper->initCurl();
+
+        $this->assertSame(
+            [EmailMarketing::BULK_TIMEOUT, EmailMarketing::BULK_TIMEOUT, EmailMarketing::REQUEST_TIMEOUT],
+            $timeouts
+        );
     }
 
     public function testSyncCustomersSendsBulkRequest(): void
