@@ -26,7 +26,6 @@ use Hyva\Theme\ViewModel\HyvaCsp;
 /** @var Script $block */
 $shopId        = $block->getHelperEmailMarketing()->getAppID();
 $isSuccessPage = $block->isSuccessPage();
-$customerData  = $block->getCustomerData();
 
 /** @var ViewModelRegistry $viewModels */
 /** @var HyvaCsp $hyvaCsp */
@@ -42,11 +41,6 @@ if ($isHaveCsp) {
     window.AVADA_EM.isTrackingEnabled = Boolean(<?= /* @noEscape */ $block->getHelperEmailMarketing()->isTracking() ?>);
     window.AVADA_EM.template          = "<?= /* @noEscape */ "" ?>";
     window.AVADA_EM.currency          = "<?= /* @noEscape */ $block->getCurrencyCode() ?>";
-    window.AVADA_EM.customer          = {
-        email: "<?=  /* @noEscape */ $customerData['email'] ?>",
-        firstName: "<?=  /* @noEscape */ $customerData['firstname'] ?>",
-        lastName: "<?=  /* @noEscape */ $customerData['lastname'] ?>"
-    };
 </script>
 <?php if ($isHaveCsp) :?>
     <?php $hyvaCsp->registerInlineScript();?>
@@ -66,7 +60,7 @@ if ($isHaveCsp) {
             revenue: "<?=  /* @noEscape */ $grandTotal ?>",
             currency: "<?=  /* @noEscape */ $currencyCode ?>",
             checkoutId: "<?=  /* @noEscape */ $checkoutId ?>",
-            checkoutEmail: "<?=  /* @noEscape */ $email ?>"
+            checkoutEmail: "<?= /* @noEscape */ $block->escapeJs($email) ?>"
         };
     </script>
     <?php if ($isHaveCsp) :?>
@@ -94,7 +88,34 @@ if ($isHaveCsp) {
         <?php $hyvaCsp->registerInlineScript();?>
     <?php endif; ?>
 <?php endif; ?>
-<script data-cfasync="false" type="text/javascript">(function(b){var s=document.createElement("script");s.type="text/javascript";s.async=true;s.src=b;var x=document.getElementsByTagName("script")[0];x.parentNode.insertBefore(s,x);})("https://app.avada.io/avada-sdk.min.js");</script>
+<script data-cfasync="false" type="text/javascript">
+    (function () {
+        var started = false;
+
+        window.addEventListener('private-content-loaded', function (event) {
+            var data = (event.detail && event.detail.data && event.detail.data['mp-smtp-customer']) || {};
+
+            window.AVADA_EM.customer = {
+                email: data.email || '',
+                firstName: data.firstname || '',
+                lastName: data.lastname || ''
+            };
+
+            if (started) {
+                return;
+            }
+            started = true;
+            (function (b) {
+                var s = document.createElement("script");
+                s.type = "text/javascript";
+                s.async = true;
+                s.src = b;
+                var x = document.getElementsByTagName("script")[0];
+                x.parentNode.insertBefore(s, x);
+            })("https://app.avada.io/avada-sdk.min.js");
+        });
+    })();
+</script>
 <?php if ($isHaveCsp) :?>
     <?php $hyvaCsp->registerInlineScript();?>
 <?php endif; ?>

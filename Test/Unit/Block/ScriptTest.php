@@ -26,11 +26,7 @@ use Magento\Catalog\Block\Product\Context;
 use Magento\Catalog\Helper\Data as TaxHelper;
 use Magento\Catalog\Model\Product;
 use Magento\Checkout\Model\Session as CheckoutSession;
-use Magento\Customer\Model\Context as CustomerContext;
-use Magento\Customer\Model\Session as CustomerSession;
-use Magento\Customer\Model\SessionFactory as CustomerSessionFactory;
 use Magento\Framework\App\Config\ScopeConfigInterface;
-use Magento\Framework\App\Http\Context as HttpContext;
 use Magento\Framework\App\Request\Http;
 use Magento\Framework\DataObject;
 use Magento\Framework\Escaper;
@@ -53,9 +49,7 @@ class ScriptTest extends TestCase
     private Context&MockObject $context;
     private EmailMarketing&MockObject $helperEmailMarketing;
     private CheckoutSession&MockObject $checkoutSession;
-    private CustomerSessionFactory&MockObject $customerSessionFactory;
     private Registry&MockObject $registry;
-    private HttpContext&MockObject $httpContext;
     private TaxHelper&MockObject $taxHelper;
     private PriceCurrencyInterface&MockObject $priceCurrency;
 
@@ -64,9 +58,7 @@ class ScriptTest extends TestCase
         $this->context                = $this->createMock(Context::class);
         $this->helperEmailMarketing   = $this->createMock(EmailMarketing::class);
         $this->checkoutSession        = $this->createMock(CheckoutSession::class);
-        $this->customerSessionFactory = $this->createMock(CustomerSessionFactory::class);
         $this->registry               = $this->createMock(Registry::class);
-        $this->httpContext            = $this->createMock(HttpContext::class);
         $this->taxHelper              = $this->createMock(TaxHelper::class);
         $this->priceCurrency          = $this->createMock(PriceCurrencyInterface::class);
     }
@@ -77,9 +69,7 @@ class ScriptTest extends TestCase
             $this->context,
             $this->helperEmailMarketing,
             $this->checkoutSession,
-            $this->customerSessionFactory,
             $this->registry,
-            $this->httpContext,
             $this->taxHelper,
             $this->priceCurrency
         );
@@ -149,65 +139,6 @@ class ScriptTest extends TestCase
         $this->context->method('getStoreManager')->willReturn($storeManager);
 
         $this->assertSame('USD', $this->createSut()->getCurrencyCode());
-    }
-
-
-    public function testGetCustomerDataReturnsShippingAddressDataForGuest(): void
-    {
-        $this->httpContext->method('getValue')->with(CustomerContext::CONTEXT_AUTH)->willReturn(false);
-
-        $shippingAddress = new DataObject(['email' => 'guest@example.com', 'firstname' => 'Jane', 'lastname' => 'Doe']);
-        $quote = $this->createMock(Quote::class);
-        $quote->method('getShippingAddress')->willReturn($shippingAddress);
-        $this->checkoutSession->method('getQuote')->willReturn($quote);
-
-        $this->assertSame(
-            ['email' => 'guest@example.com', 'firstname' => 'Jane', 'lastname' => 'Doe'],
-            $this->createSut()->getCustomerData()
-        );
-    }
-
-    public function testGetCustomerDataReturnsEmptyStringsForMissingGuestFields(): void
-    {
-        $this->httpContext->method('getValue')->with(CustomerContext::CONTEXT_AUTH)->willReturn(false);
-
-        $quote = $this->createMock(Quote::class);
-        $quote->method('getShippingAddress')->willReturn(new DataObject());
-        $this->checkoutSession->method('getQuote')->willReturn($quote);
-
-        $this->assertSame(
-            ['email' => '', 'firstname' => '', 'lastname' => ''],
-            $this->createSut()->getCustomerData()
-        );
-    }
-
-    public function testGetCustomerDataReturnsCustomerDataWhenLoggedIn(): void
-    {
-        $this->httpContext->method('getValue')->with(CustomerContext::CONTEXT_AUTH)->willReturn(true);
-
-        $customer = new DataObject(['email' => 'member@example.com', 'firstname' => 'John', 'lastname' => 'Smith']);
-        $session = $this->createMock(CustomerSession::class);
-        $session->method('getCustomer')->willReturn($customer);
-        $this->customerSessionFactory->method('create')->willReturn($session);
-
-        $this->assertSame(
-            ['email' => 'member@example.com', 'firstname' => 'John', 'lastname' => 'Smith'],
-            $this->createSut()->getCustomerData()
-        );
-    }
-
-    public function testGetCustomerDataReturnsEmptyStringsForMissingCustomerFields(): void
-    {
-        $this->httpContext->method('getValue')->with(CustomerContext::CONTEXT_AUTH)->willReturn(true);
-
-        $session = $this->createMock(CustomerSession::class);
-        $session->method('getCustomer')->willReturn(new DataObject());
-        $this->customerSessionFactory->method('create')->willReturn($session);
-
-        $this->assertSame(
-            ['email' => '', 'firstname' => '', 'lastname' => ''],
-            $this->createSut()->getCustomerData()
-        );
     }
 
 

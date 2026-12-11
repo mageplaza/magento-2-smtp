@@ -22,14 +22,10 @@
 namespace Mageplaza\Smtp\Block;
 
 use Magento\Catalog\Block\Product\Context;
-use Magento\Customer\Model\Context as CustomerContext;
 use Magento\Catalog\Helper\Data;
 use Magento\Catalog\Model\Product;
-use Magento\Customer\Model\SessionFactory as CustomerSession;
 use Magento\Checkout\Model\Session;
-use Magento\Framework\App\Http\Context as HttpContext;
 use Magento\Framework\DataObject\IdentityInterface;
-use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Pricing\PriceCurrencyInterface;
 use Magento\Framework\UrlInterface;
@@ -55,19 +51,9 @@ class Script extends Template implements IdentityInterface
     protected $checkoutSession;
 
     /**
-     * @var CustomerSession
-     */
-    protected $customerSession;
-
-    /**
      * @var Registry
      */
     protected $registry;
-
-    /**
-     * @var HttpContext
-     */
-    protected $httpContext;
 
     /**
      * @var Data
@@ -85,9 +71,7 @@ class Script extends Template implements IdentityInterface
      * @param Context $context
      * @param EmailMarketing $helperEmailMarketing
      * @param Session $checkoutSession
-     * @param CustomerSession $customerSession
      * @param Registry $registry
-     * @param HttpContext $httpContext
      * @param Data $taxHelper
      * @param PriceCurrencyInterface $priceCurrency
      * @param array $data
@@ -96,18 +80,14 @@ class Script extends Template implements IdentityInterface
         Context $context,
         EmailMarketing $helperEmailMarketing,
         Session $checkoutSession,
-        CustomerSession $customerSession,
         Registry $registry,
-        HttpContext $httpContext,
         Data $taxHelper,
         PriceCurrencyInterface $priceCurrency,
         array $data = []
     ) {
         $this->helperEmailMarketing = $helperEmailMarketing;
         $this->checkoutSession      = $checkoutSession;
-        $this->customerSession      = $customerSession;
         $this->registry             = $registry;
-        $this->httpContext          = $httpContext;
         $this->taxHelper            = $taxHelper;
         $this->priceCurrency        = $priceCurrency;
 
@@ -160,37 +140,6 @@ class Script extends Template implements IdentityInterface
     public function getCurrencyCode()
     {
         return $this->_storeManager->getStore()->getCurrentCurrency()->getCode();
-    }
-
-    /**
-     * @return array
-     * @throws LocalizedException
-     * @throws NoSuchEntityException
-     */
-    public function getCustomerData()
-    {
-        $isLoggedIn = $this->httpContext->getValue(CustomerContext::CONTEXT_AUTH);
-        if (!$isLoggedIn) {
-            $shippingAddress = $this->checkoutSession->getQuote()->getShippingAddress();
-            $data            = [
-                'email'     => $shippingAddress->getData('email') === null ? '' : $shippingAddress->getData('email'),
-                'firstname' => $shippingAddress->getData('firstname') === null ?
-                    '' : $shippingAddress->getData('firstname'),
-                'lastname'  => $shippingAddress->getData('lastname') === null ?
-                    '' : $shippingAddress->getData('lastname')
-            ];
-
-            return $data;
-        } else {
-            $customer = $this->customerSession->create()->getCustomer();
-            $data     = [
-                'email'     => $customer->getData('email') === null ? '' : $customer->getData('email'),
-                'firstname' => $customer->getData('firstname') === null ? '' : $customer->getData('firstname'),
-                'lastname'  => $customer->getData('lastname') === null ? '' : $customer->getData('lastname')
-            ];
-
-            return $data;
-        }
     }
 
     /**
