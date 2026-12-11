@@ -28,12 +28,12 @@ use Magento\Bundle\Model\Product\Type as Bundle;
 use Magento\Catalog\Api\Data\ProductInterface;
 use Magento\Catalog\Helper\Data as CatalogHelper;
 use Magento\Catalog\Helper\Product\Configuration as CatalogConfiguration;
-use Magento\Catalog\Model\Category;
-use Magento\Catalog\Model\CategoryFactory;
+use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory as CategoryCollectionFactory;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Type;
 use Magento\Catalog\Model\Product\Visibility;
 use Magento\Catalog\Model\ProductRepository;
+use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
 use Magento\Customer\Model\Address\Config;
 use Magento\Customer\Model\Attribute;
@@ -310,9 +310,29 @@ class EmailMarketing extends Data
     protected $smtpVersion = '';
 
     /**
-     * @var CategoryFactory
+     * @var CategoryCollectionFactory
      */
-    protected $categoryFactory;
+    protected $categoryCollectionFactory;
+
+    /**
+     * @var ProductCollectionFactory
+     */
+    protected $productCollectionFactory;
+
+    /**
+     * @var bool
+     */
+    protected $isBatchLoading = false;
+
+    /**
+     * @var array
+     */
+    protected $productsBySku = [];
+
+    /**
+     * @var array
+     */
+    protected $categoryRows = [];
 
     /**
      * @var Configurable
@@ -367,7 +387,8 @@ class EmailMarketing extends Data
      * @param ItemFactory $quoteItemFactory
      * @param ComponentRegistrarInterface $componentRegistrar
      * @param ReadFactory $readFactory
-     * @param CategoryFactory $categoryFactory
+     * @param CategoryCollectionFactory $categoryCollectionFactory
+     * @param ProductCollectionFactory $productCollectionFactory
      * @param Configurable $configurable
      * @param Grouped $grouped
      * @param Bundle $bundle
@@ -408,7 +429,8 @@ class EmailMarketing extends Data
         ItemFactory $quoteItemFactory,
         ComponentRegistrarInterface $componentRegistrar,
         ReadFactory $readFactory,
-        CategoryFactory $categoryFactory,
+        CategoryCollectionFactory $categoryCollectionFactory,
+        ProductCollectionFactory $productCollectionFactory,
         Configurable $configurable,
         Grouped $grouped,
         Bundle $bundle
@@ -442,7 +464,8 @@ class EmailMarketing extends Data
         $this->quoteItemFactory           = $quoteItemFactory;
         $this->componentRegistrar         = $componentRegistrar;
         $this->readFactory                = $readFactory;
-        $this->categoryFactory            = $categoryFactory;
+        $this->categoryCollectionFactory  = $categoryCollectionFactory;
+        $this->productCollectionFactory   = $productCollectionFactory;
         $this->configurable               = $configurable;
         $this->grouped                    = $grouped;
         $this->bundle                     = $bundle;
@@ -1147,6 +1170,65 @@ class EmailMarketing extends Data
      * @throws NoSuchEntityException
      */
     public function getCartItems($object)
+    {
+        $this->isBatchLoading = true;
+
+        try {
+            $this->preloadCartProducts($object);
+
+            return $this->buildCartItems($object);
+        } finally {
+            $this->isBatchLoading = false;
+            $this->productsBySku  = [];
+            $this->categoryRows   = [];
+        }
+    }
+
+    /**
+     * @param Quote|Shipment|Creditmemo|Order $object
+     *
+     * @return void
+     */
+    protected function preloadCartProducts($object)
+    {
+        $skus = [];
+        foreach ($object->getAllItems() as $item) {
+            if ($item->getParentItemId()) {
+                continue;
+            }
+
+            $skus[] = $item->getData('product_type') === Type::TYPE_BUNDLE
+                ? $this->getProductFromItem($item)->getSku()
+                : $item->getData('sku');
+        }
+
+        $skus = array_values(array_unique(array_filter($skus)));
+        if (!$skus) {
+            return;
+        }
+
+        $categoryIds = [];
+        $collection  = $this->productCollectionFactory->create();
+        $collection->addAttributeToSelect('*')->addFieldToFilter('sku', ['in' => $skus]);
+        $collection->addCategoryIds();
+        foreach ($collection as $product) {
+            $this->productsBySku[strtolower((string) $product->getSku())] = $product;
+            foreach ((array) $product->getCategoryIds() as $categoryId) {
+                $categoryIds[$categoryId] = $categoryId;
+            }
+        }
+
+        $this->loadCategoryRows($categoryIds);
+    }
+
+    /**
+     * @param Quote|Shipment|Creditmemo|Order $object
+     *
+     * @return array
+     * @throws LocalizedException
+     * @throws NoSuchEntityException
+     */
+    protected function buildCartItems($object)
     {
         $items   = [];
         $isQuote = $object instanceof Quote;
@@ -1942,17 +2024,41 @@ class EmailMarketing extends Data
         $categories = [];
 
         if ($categoryIds) {
+            $rows = $this->loadCategoryRows($categoryIds);
             foreach ($categoryIds as $categoryId) {
-                /** @var Category $category */
-                $category     = $this->categoryFactory->create()->load($categoryId);
-                $categories[] = [
+                $categories[] = $rows[$categoryId] ?? ['category_id' => null, 'category_name' => null];
+            }
+        }
+
+        return $categories;
+    }
+
+    /**
+     * @param array $categoryIds
+     *
+     * @return array
+     */
+    protected function loadCategoryRows($categoryIds)
+    {
+        $rows    = $this->categoryRows;
+        $missing = array_diff($categoryIds, array_keys($rows));
+        if ($missing) {
+            $collection = $this->categoryCollectionFactory->create()
+                ->addAttributeToSelect('name')
+                ->addIdFilter($missing);
+            foreach ($collection as $category) {
+                $rows[$category->getId()] = [
                     'category_id'   => $category->getId(),
                     'category_name' => $category->getName()
                 ];
             }
         }
 
-        return $categories;
+        if ($this->isBatchLoading) {
+            $this->categoryRows = $rows;
+        }
+
+        return $rows;
     }
 
     /**
@@ -1995,7 +2101,7 @@ class EmailMarketing extends Data
     public function getProductBySku($item, $sku)
     {
         try {
-            $products   = $this->productRepository->get($sku);
+            $products   = $this->productsBySku[strtolower((string) $sku)] ?? $this->productRepository->get($sku);
             $buyRequest = $item->getBuyRequest();
             if ($buyRequest && (int) $products->getVisibility() === Visibility::VISIBILITY_NOT_VISIBLE) {
                 if ($buyRequest->getData('super_product_config')) {

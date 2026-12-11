@@ -26,11 +26,14 @@ use Magento\Bundle\Helper\Catalog\Product\Configuration as BundleConfiguration;
 use Magento\Catalog\Helper\Data as CatalogHelper;
 use Magento\Catalog\Helper\Product\Configuration as CatalogConfiguration;
 use Magento\Catalog\Model\Category;
-use Magento\Catalog\Model\CategoryFactory;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Type;
 use Magento\Catalog\Model\Product\Visibility;
 use Magento\Catalog\Model\ProductRepository;
+use Magento\Catalog\Model\ResourceModel\Category\Collection as CategoryCollection;
+use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory as CategoryCollectionFactory;
+use Magento\Catalog\Model\ResourceModel\Product\Collection as ProductCollection;
+use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
 use Magento\Customer\Model\Address\Config as AddressConfig;
 use Magento\Customer\Model\Attribute;
@@ -1265,7 +1268,7 @@ class EmailMarketingTest extends TestCase
     {
         $helper = $this->partialHelper([
             'getProductFromItem', 'getProductImage', 'formatDate', 'getCategories',
-            'getProductBySku', 'getOptionsWithName', 'getItemOptions', 'getDefineVendor',
+            'getProductBySku', 'getOptionsWithName', 'getItemOptions', 'getDefineVendor', 'preloadCartProducts',
         ]);
         $helper->method('formatDate')->willReturnArgument(0);
         $helper->method('getCategories')->willReturn([]);
@@ -2446,28 +2449,102 @@ class EmailMarketingTest extends TestCase
     }
 
 
-    public function testGetCategoriesReturnsRowsForGivenIds(): void
+    private function categoryCollectionFactoryReturning(array $categories, int $expectedCalls): CategoryCollectionFactory&MockObject
     {
-        $category1 = $this->createPartialMockWithReflection(Category::class, ['load', 'getId', 'getName']);
-        $category1->method('load')->willReturnSelf();
-        $category1->method('getId')->willReturn(3);
-        $category1->method('getName')->willReturn('Category Three');
+        $collection = $this->createMock(CategoryCollection::class);
+        $collection->method('addAttributeToSelect')->with('name')->willReturnSelf();
+        $collection->method('addIdFilter')->willReturnSelf();
+        $collection->method('getIterator')->willReturn(new \ArrayIterator($categories));
 
-        $category2 = $this->createPartialMockWithReflection(Category::class, ['load', 'getId', 'getName']);
-        $category2->method('load')->willReturnSelf();
-        $category2->method('getId')->willReturn(4);
-        $category2->method('getName')->willReturn('Category Four');
+        $factory = $this->createPartialMock(CategoryCollectionFactory::class, ['create']);
+        $factory->expects($this->exactly($expectedCalls))->method('create')->willReturn($collection);
 
-        $categoryFactory = $this->createPartialMock(CategoryFactory::class, ['create']);
-        $categoryFactory->method('create')->willReturn($category1, $category2);
-        $this->setProperty('categoryFactory', $categoryFactory);
+        return $factory;
+    }
 
-        $result = $this->helper->getCategories([3, 4]);
+    private function productCollectionFactoryReturning(array $products, int $expectedCalls): ProductCollectionFactory&MockObject
+    {
+        $collection = $this->createMock(ProductCollection::class);
+        $collection->method('addAttributeToSelect')->with('*')->willReturnSelf();
+        $collection->method('addFieldToFilter')->willReturnSelf();
+        $collection->method('addCategoryIds')->willReturnSelf();
+        $collection->method('getIterator')->willReturn(new \ArrayIterator($products));
+
+        $factory = $this->createPartialMock(ProductCollectionFactory::class, ['create']);
+        $factory->expects($this->exactly($expectedCalls))->method('create')->willReturn($collection);
+
+        return $factory;
+    }
+
+    public function testGetCategoriesReturnsRowsForGivenIdsInInputOrder(): void
+    {
+        $category3 = new DataObject(['id' => 3, 'name' => 'Category Three']);
+        $category4 = new DataObject(['id' => 4, 'name' => 'Category Four']);
+        $this->setProperty('categoryCollectionFactory', $this->categoryCollectionFactoryReturning([$category4, $category3], 1));
+
+        $result = $this->helper->getCategories([3, 4, 9]);
 
         $this->assertSame([
             ['category_id' => 3, 'category_name' => 'Category Three'],
             ['category_id' => 4, 'category_name' => 'Category Four'],
+            ['category_id' => null, 'category_name' => null],
         ], $result);
+    }
+
+    public function testGetCartItemsLoadsProductsAndCategoriesInOneQueryEach(): void
+    {
+        $productA = new DataObject(['sku' => 'SKU-A', 'category_ids' => [3, 4]]);
+        $productB = new DataObject(['sku' => 'sku-b', 'category_ids' => [4, 5]]);
+        $productC = new DataObject(['sku' => 'SKU-C', 'category_ids' => [3]]);
+        foreach ([$productA, $productB, $productC] as $product) {
+            $product->setData('visibility', Visibility::VISIBILITY_BOTH);
+        }
+
+        $categories = [
+            new DataObject(['id' => 3, 'name' => 'Three']),
+            new DataObject(['id' => 4, 'name' => 'Four']),
+            new DataObject(['id' => 5, 'name' => 'Five']),
+        ];
+
+        $productRepository = $this->createMock(ProductRepository::class);
+        $productRepository->expects($this->never())->method('get');
+
+        $helper = $this->partialHelper([
+            'getProductFromItem', 'getProductImage', 'formatDate', 'getDefineVendor',
+        ]);
+        $helper->method('formatDate')->willReturnArgument(0);
+        $helper->method('getProductImage')->willReturn('img');
+        $helper->method('getDefineVendor')->willReturn('vendor_attribute');
+        $helper->method('getProductFromItem')->willReturn(new DataObject([]));
+        $this->setProperty('productRepository', $productRepository, $helper);
+        $this->setProperty(
+            'productCollectionFactory',
+            $this->productCollectionFactoryReturning([$productA, $productB, $productC], 1),
+            $helper
+        );
+        $this->setProperty(
+            'categoryCollectionFactory',
+            $this->categoryCollectionFactoryReturning($categories, 1),
+            $helper
+        );
+
+        $skus  = ['SKU-A', 'SKU-B', 'SKU-C'];
+        $items = array_map(fn (string $sku) => $this->createQuoteCartItem(['sku' => $sku]), $skus);
+
+        $quote = $this->createPartialMockWithReflection(Quote::class, ['getAllItems']);
+        $quote->method('getAllItems')->willReturn($items);
+
+        $result = $helper->getCartItems($quote);
+
+        $this->assertSame(
+            [
+                [['category_id' => 3, 'category_name' => 'Three'], ['category_id' => 4, 'category_name' => 'Four']],
+                [['category_id' => 4, 'category_name' => 'Four'], ['category_id' => 5, 'category_name' => 'Five']],
+                [['category_id' => 3, 'category_name' => 'Three']],
+            ],
+            array_column($result, 'categories')
+        );
+        $this->assertSame($skus, array_column($result, 'sku'));
     }
 
     public function testGetCategoriesReturnsEmptyArrayForNullOrEmpty(): void
