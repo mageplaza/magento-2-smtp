@@ -86,10 +86,42 @@ class CustomerTest extends TestCase
         $this->customerSession->method('isLoggedIn')->willReturn(false);
         $quote = $this->createMock(Quote::class);
         $quote->method('getShippingAddress')->willReturn(new DataObject());
+        $quote->method('getBillingAddress')->willReturn(new DataObject());
         $this->checkoutSession->method('getQuote')->willReturn($quote);
 
         $this->assertSame(
             ['email' => '', 'firstname' => '', 'lastname' => ''],
+            $this->section->getSectionData()
+        );
+    }
+
+    public function testFallsBackToQuoteEmailWhenShippingAddressHasNone(): void
+    {
+        $this->customerSession->method('isLoggedIn')->willReturn(false);
+        $quote = $this->createMock(Quote::class);
+        $quote->method('getShippingAddress')->willReturn(
+            new DataObject(['firstname' => 'Gina', 'lastname' => 'Guest'])
+        );
+        $quote->method('getData')->with('customer_email')->willReturn('gina@example.com');
+        $quote->method('getBillingAddress')->willReturn(new DataObject(['email' => 'billing@example.com']));
+        $this->checkoutSession->method('getQuote')->willReturn($quote);
+
+        $this->assertSame(
+            ['email' => 'gina@example.com', 'firstname' => 'Gina', 'lastname' => 'Guest'],
+            $this->section->getSectionData()
+        );
+    }
+
+    public function testFallsBackToBillingEmailWhenQuoteHasNone(): void
+    {
+        $this->customerSession->method('isLoggedIn')->willReturn(false);
+        $quote = $this->createMock(Quote::class);
+        $quote->method('getShippingAddress')->willReturn(new DataObject(['firstname' => 'Gina']));
+        $quote->method('getBillingAddress')->willReturn(new DataObject(['email' => 'billing@example.com']));
+        $this->checkoutSession->method('getQuote')->willReturn($quote);
+
+        $this->assertSame(
+            ['email' => 'billing@example.com', 'firstname' => 'Gina', 'lastname' => ''],
             $this->section->getSectionData()
         );
     }

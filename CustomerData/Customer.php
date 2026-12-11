@@ -73,12 +73,19 @@ class Customer implements SectionSourceInterface
             return [];
         }
 
-        $source = $this->customerSession->isLoggedIn()
-            ? $this->customerSession->getCustomer()
-            : $this->checkoutSession->getQuote()->getShippingAddress();
+        if ($this->customerSession->isLoggedIn()) {
+            $source = $this->customerSession->getCustomer();
+            $email  = $source->getData('email');
+        } else {
+            $quote  = $this->checkoutSession->getQuote();
+            $source = $quote->getShippingAddress();
+            $email  = $source->getData('email')
+                ?: $quote->getData('customer_email')
+                ?: $quote->getBillingAddress()->getData('email');
+        }
 
         return [
-            'email'     => (string) $source->getData('email'),
+            'email'     => (string) $email,
             'firstname' => (string) $source->getData('firstname'),
             'lastname'  => (string) $source->getData('lastname')
         ];
