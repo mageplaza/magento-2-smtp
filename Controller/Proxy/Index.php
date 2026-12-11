@@ -24,6 +24,7 @@ namespace Mageplaza\Smtp\Controller\Proxy;
 use Exception;
 use Magento\Framework\App\Action\Action;
 use Magento\Framework\App\Action\Context;
+use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Framework\App\ResponseInterface;
 use Magento\Framework\Controller\Result\RawFactory;
 use Magento\Framework\Controller\ResultInterface;
@@ -34,7 +35,7 @@ use Mageplaza\Smtp\Helper\EmailMarketing;
  * Class Index
  * @package Mageplaza\Smtp\Controller\Proxy
  */
-class Index extends Action
+class Index extends Action implements HttpGetActionInterface
 {
     /**
      * @var EmailMarketing
@@ -64,7 +65,7 @@ class Index extends Action
         parent::__construct($context);
     }
 
-    const PATH_PATTERN = '#^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)*$#';
+    const PATH_PATTERN = '#^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)*\z#';
 
     const ALLOWED_TYPES = [
         'application/json',
