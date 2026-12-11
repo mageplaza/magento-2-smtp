@@ -50,22 +50,6 @@ $sendUrl = $block->getUrl('adminhtml/smtp_abandonedcart/send', ['id' => $quote->
             <br>
             <div class="messages">
             </div>
-            <div class="admin__field field field-recovery_link ">
-                <label class="label admin__field-label" >
-                    <span><?= $block->escapeHtml(__('Cart Recovery Link')) ?></span>
-                </label>
-                <div class="admin__field-control control">
-                    <div id="recovery_link" class="control-value admin__field-value">
-                        <span> <?= $block->escapeUrl($block->getHelperEmailMarketing()->getRecoveryUrl($quote)) ?></span>
-                        <div class="tooltip">
-                            <a id="copy" style="cursor: pointer"><?= $block->escapeHtml(__('Copy link')) ?></a>
-                            <span class="tooltip-text" id="link-tooltip"><?= $block->escapeHtml(__('Copy to clipboard')) ?> </span>
-                        </div>
-                    </div>
-                    <p class="note admin__field-note"><?= $block->escapeHtml(__('Send your customer this link to recover their cart')) ?></p>
-                </div>
-            </div>
-
             <div class="admin__field field field-status">
                 <label class="label admin__field-label">
                     <span><?= $block->escapeHtml(__('Cart Recovery Email Status')) ?></span>
@@ -392,9 +376,7 @@ $sendUrl = $block->getUrl('adminhtml/smtp_abandonedcart/send', ['id' => $quote->
                 "preview_url": "<?= $block->escapeUrl($previewUrl) ?>",
                 "send_url": "<?= $block->escapeUrl($sendUrl) ?>",
                 "quote_id": "<?= /* @noEscape */ $quote->getId() ?>",
-                "customer_name": "<?= /* @noEscape */ $customerName ?>",
-                "copied_message": "<?= $block->escapeHtml(__('Copied the link')) ?>",
-                "tooltip": "<?= $block->escapeHtml(__('Copy to clipboard')) ?>"
+                "customer_name": "<?= /* @noEscape */ $customerName ?>"
             }
         }
     }
