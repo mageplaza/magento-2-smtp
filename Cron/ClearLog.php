@@ -24,8 +24,7 @@ namespace Mageplaza\Smtp\Cron;
 use Exception;
 use Magento\Framework\Stdlib\DateTime\DateTime;
 use Mageplaza\Smtp\Helper\Data;
-use Mageplaza\Smtp\Model\ResourceModel\Log\Collection;
-use Mageplaza\Smtp\Model\ResourceModel\Log\CollectionFactory;
+use Mageplaza\Smtp\Model\ResourceModel\Log as LogResource;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -45,9 +44,9 @@ class ClearLog
     protected $helper;
 
     /**
-     * @var CollectionFactory
+     * @var LogResource
      */
-    protected $collectionLog;
+    protected $logResource;
 
     /**
      * @var DateTime
@@ -59,18 +58,18 @@ class ClearLog
      *
      * @param LoggerInterface $logger
      * @param DateTime $date
-     * @param CollectionFactory $collectionLog
+     * @param LogResource $logResource
      * @param Data $helper
      */
     public function __construct(
         LoggerInterface $logger,
         DateTime $date,
-        CollectionFactory $collectionLog,
+        LogResource $logResource,
         Data $helper
     ) {
         $this->logger        = $logger;
         $this->date          = $date;
-        $this->collectionLog = $collectionLog;
+        $this->logResource   = $logResource;
         $this->helper        = $helper;
     }
 
@@ -89,27 +88,19 @@ class ClearLog
         if (isset($day) && $day > 0) {
             $timeEnd = strtotime($this->date->date()) - $day * 24 * 60 * 60;
 
-            /** @var Collection $logs */
-            $logs = $this->collectionLog->create()
-                ->addFieldToSelect([])
-                ->addFieldToFilter('created_at', ['lteq' => date('Y-m-d H:i:s', $timeEnd)]);
+            $connection = $this->logResource->getConnection();
+            $table      = $this->logResource->getMainTable();
+            $createdAt  = date('Y-m-d H:i:s', $timeEnd);
 
-            /**
-             * We've stumbled into a case where the module would run out of memory if the emails sent were too many like (400k) in our case. By the time the cleanup cron tried to clean them, it would run out of memory.
-             * I've used collection pagination to reduce the strain of this cleanup cron job. #394
-             */
-            $logs->setPageSize(1000);
-            $pages = $logs->getLastPageNumber();
-            for ($pageNum = 1; $pageNum<=$pages; $pageNum++) {
-                $logs->setCurPage($pageNum);
-                foreach ($logs as $log) {
-                    try {
-                        $log->delete();
-                    } catch (Exception $e) {
-                        $this->logger->critical($e);
-                    }
-                }
-                $logs->clear();
+            try {
+                do {
+                    $deleted = $connection->query(
+                        'DELETE FROM ' . $connection->quoteIdentifier($table) . ' WHERE created_at <= ? LIMIT 1000',
+                        [$createdAt]
+                    )->rowCount();
+                } while ($deleted > 0);
+            } catch (Exception $e) {
+                $this->logger->critical($e);
             }
         }
 

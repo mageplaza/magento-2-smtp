@@ -26,11 +26,14 @@ use Magento\Bundle\Helper\Catalog\Product\Configuration as BundleConfiguration;
 use Magento\Catalog\Helper\Data as CatalogHelper;
 use Magento\Catalog\Helper\Product\Configuration as CatalogConfiguration;
 use Magento\Catalog\Model\Category;
-use Magento\Catalog\Model\CategoryFactory;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Type;
 use Magento\Catalog\Model\Product\Visibility;
 use Magento\Catalog\Model\ProductRepository;
+use Magento\Catalog\Model\ResourceModel\Category\Collection as CategoryCollection;
+use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory as CategoryCollectionFactory;
+use Magento\Catalog\Model\ResourceModel\Product\Collection as ProductCollection;
+use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
 use Magento\Customer\Model\Address\Config as AddressConfig;
 use Magento\Customer\Model\Attribute;
@@ -1261,16 +1264,16 @@ class EmailMarketingTest extends TestCase
     }
 
 
-    private function createCartItemsHelper(): EmailMarketing&MockObject
+    private function createCartItemsHelper(?string $vendorAttribute = 'vendor_attribute'): EmailMarketing&MockObject
     {
         $helper = $this->partialHelper([
             'getProductFromItem', 'getProductImage', 'formatDate', 'getCategories',
-            'getProductBySku', 'getOptionsWithName', 'getItemOptions', 'getDefineVendor',
+            'getProductBySku', 'getOptionsWithName', 'getItemOptions', 'getDefineVendor', 'preloadCartProducts',
         ]);
         $helper->method('formatDate')->willReturnArgument(0);
         $helper->method('getCategories')->willReturn([]);
         $helper->method('getProductImage')->willReturn('https://x.test/img.jpg');
-        $helper->method('getDefineVendor')->willReturn('vendor_attribute');
+        $helper->method('getDefineVendor')->willReturn($vendorAttribute);
 
         $product = $this->createPartialMockWithReflection(Product::class, ['getSku', 'getProductUrl', 'getCategoryIds']);
         $product->method('getSku')->willReturn('SKU-1');
@@ -1450,6 +1453,30 @@ class EmailMarketingTest extends TestCase
 
         $quote = $this->createPartialMockWithReflection(Quote::class, ['getAllItems']);
         $quote->method('getAllItems')->willReturn([$item]);
+
+        $result = $helper->getCartItems($quote);
+
+        $this->assertSame('', $result[0]['vendor']);
+    }
+
+    public function testGetCartItemsSkipsVendorLookupWhenVendorAttributeNotConfigured(): void
+    {
+        $helper = $this->createCartItemsHelper(null);
+
+        $skuProduct = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getProductUrl', 'getCategoryIds', 'getCustomAttribute'])
+            ->getMock();
+        $skuProduct->method('getProductUrl')->willReturn('https://x.test/sku');
+        $skuProduct->method('getCategoryIds')->willReturn([1]);
+        $skuProduct->expects($this->never())->method('getCustomAttribute');
+        $helper->method('getProductBySku')->willReturn($skuProduct);
+
+        $quote = $this->getMockBuilder(Quote::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getAllItems'])
+            ->getMock();
+        $quote->method('getAllItems')->willReturn([$this->createQuoteCartItem([])]);
 
         $result = $helper->getCartItems($quote);
 
@@ -1721,7 +1748,10 @@ class EmailMarketingTest extends TestCase
         $helper->method('setHeaders')->willReturn('{}');
 
         $curl = $this->createMock(Curl::class);
-        $curl->expects($this->once())->method('setOption')->with(CURLOPT_TIMEOUT_MS, 500);
+        $options = [];
+        $curl->method('setOption')->willReturnCallback(function ($o, $v) use (&$options) {
+            $options[$o] = $v;
+        });
         $curl->expects($this->once())->method('post');
 
         $curlFactory = $this->createMock(CurlFactory::class);
@@ -1729,6 +1759,8 @@ class EmailMarketingTest extends TestCase
         $this->setProperty('curlFactory', $curlFactory, $helper);
 
         $helper->sendRequestWithoutWaitResponse(['id' => 1]);
+
+        $this->assertSame(500, $options[CURLOPT_TIMEOUT_MS]);
     }
 
     public function testSendRequestWithoutWaitResponseCatchesExceptionAndLogs(): void
@@ -2255,6 +2287,60 @@ class EmailMarketingTest extends TestCase
         $this->assertTrue($ref->getValue($helper));
     }
 
+    public function testSendRequestBoundsConnectAndTotalTimeout(): void
+    {
+        [$helper, $curl] = $this->createSendRequestHelper();
+        $curl->method('getBody')->willReturn('{"success":true}');
+        $curl->expects($this->once())->method('setTimeout')->with(EmailMarketing::REQUEST_TIMEOUT);
+        $curl->expects($this->once())->method('setOption')
+            ->with(CURLOPT_CONNECTTIMEOUT, EmailMarketing::CONNECT_TIMEOUT);
+
+        $helper->sendRequest([]);
+    }
+
+    public function testDeleteQuoteBoundsConnectAndTotalTimeout(): void
+    {
+        $helper = $this->partialHelper(['getSecretKey', 'getAppID']);
+        $helper->method('getSecretKey')->willReturn('key');
+        $curl   = $this->createMock(Curl::class);
+        $curl->expects($this->once())->method('setTimeout')->with(EmailMarketing::REQUEST_TIMEOUT);
+        $options = [];
+        $curl->method('setOption')->willReturnCallback(function ($o, $v) use (&$options) {
+            $options[$o] = $v;
+        });
+        $curlFactory = $this->createMock(CurlFactory::class);
+        $curlFactory->method('create')->willReturn($curl);
+        $this->setProperty('curlFactory', $curlFactory, $helper);
+
+        $helper->deleteQuote(5, 1);
+
+        $this->assertSame(EmailMarketing::CONNECT_TIMEOUT, $options[CURLOPT_CONNECTTIMEOUT]);
+    }
+
+    public function testBulkSyncUsesLongTimeoutThenResets(): void
+    {
+        $helper = $this->partialHelper(['setHeaders']);
+        $helper->method('setHeaders')->willReturn('{}');
+        $curl = $this->createMock(Curl::class);
+        $curl->method('getBody')->willReturn('{}');
+        $timeouts = [];
+        $curl->method('setTimeout')->willReturnCallback(function ($t) use (&$timeouts) {
+            $timeouts[] = $t;
+        });
+        $curlFactory = $this->createMock(CurlFactory::class);
+        $curlFactory->method('create')->willReturn($curl);
+        $this->setProperty('curlFactory', $curlFactory, $helper);
+
+        $helper->syncCustomers([]);
+        $helper->syncOrders([]);
+        $helper->initCurl();
+
+        $this->assertSame(
+            [EmailMarketing::BULK_TIMEOUT, EmailMarketing::BULK_TIMEOUT, EmailMarketing::REQUEST_TIMEOUT],
+            $timeouts
+        );
+    }
+
     public function testSyncCustomersSendsBulkRequest(): void
     {
         $helper = $this->partialHelper(['sendRequest']);
@@ -2387,28 +2473,102 @@ class EmailMarketingTest extends TestCase
     }
 
 
-    public function testGetCategoriesReturnsRowsForGivenIds(): void
+    private function categoryCollectionFactoryReturning(array $categories, int $expectedCalls): CategoryCollectionFactory&MockObject
     {
-        $category1 = $this->createPartialMockWithReflection(Category::class, ['load', 'getId', 'getName']);
-        $category1->method('load')->willReturnSelf();
-        $category1->method('getId')->willReturn(3);
-        $category1->method('getName')->willReturn('Category Three');
+        $collection = $this->createMock(CategoryCollection::class);
+        $collection->method('addAttributeToSelect')->with('name')->willReturnSelf();
+        $collection->method('addIdFilter')->willReturnSelf();
+        $collection->method('getIterator')->willReturn(new \ArrayIterator($categories));
 
-        $category2 = $this->createPartialMockWithReflection(Category::class, ['load', 'getId', 'getName']);
-        $category2->method('load')->willReturnSelf();
-        $category2->method('getId')->willReturn(4);
-        $category2->method('getName')->willReturn('Category Four');
+        $factory = $this->createPartialMock(CategoryCollectionFactory::class, ['create']);
+        $factory->expects($this->exactly($expectedCalls))->method('create')->willReturn($collection);
 
-        $categoryFactory = $this->createPartialMock(CategoryFactory::class, ['create']);
-        $categoryFactory->method('create')->willReturn($category1, $category2);
-        $this->setProperty('categoryFactory', $categoryFactory);
+        return $factory;
+    }
 
-        $result = $this->helper->getCategories([3, 4]);
+    private function productCollectionFactoryReturning(array $products, int $expectedCalls): ProductCollectionFactory&MockObject
+    {
+        $collection = $this->createMock(ProductCollection::class);
+        $collection->method('addAttributeToSelect')->with('*')->willReturnSelf();
+        $collection->method('addFieldToFilter')->willReturnSelf();
+        $collection->method('addCategoryIds')->willReturnSelf();
+        $collection->method('getIterator')->willReturn(new \ArrayIterator($products));
+
+        $factory = $this->createPartialMock(ProductCollectionFactory::class, ['create']);
+        $factory->expects($this->exactly($expectedCalls))->method('create')->willReturn($collection);
+
+        return $factory;
+    }
+
+    public function testGetCategoriesReturnsRowsForGivenIdsInInputOrder(): void
+    {
+        $category3 = new DataObject(['id' => 3, 'name' => 'Category Three']);
+        $category4 = new DataObject(['id' => 4, 'name' => 'Category Four']);
+        $this->setProperty('categoryCollectionFactory', $this->categoryCollectionFactoryReturning([$category4, $category3], 1));
+
+        $result = $this->helper->getCategories([3, 4, 9]);
 
         $this->assertSame([
             ['category_id' => 3, 'category_name' => 'Category Three'],
             ['category_id' => 4, 'category_name' => 'Category Four'],
+            ['category_id' => null, 'category_name' => null],
         ], $result);
+    }
+
+    public function testGetCartItemsLoadsProductsAndCategoriesInOneQueryEach(): void
+    {
+        $productA = new DataObject(['sku' => 'SKU-A', 'category_ids' => [3, 4]]);
+        $productB = new DataObject(['sku' => 'sku-b', 'category_ids' => [4, 5]]);
+        $productC = new DataObject(['sku' => 'SKU-C', 'category_ids' => [3]]);
+        foreach ([$productA, $productB, $productC] as $product) {
+            $product->setData('visibility', Visibility::VISIBILITY_BOTH);
+        }
+
+        $categories = [
+            new DataObject(['id' => 3, 'name' => 'Three']),
+            new DataObject(['id' => 4, 'name' => 'Four']),
+            new DataObject(['id' => 5, 'name' => 'Five']),
+        ];
+
+        $productRepository = $this->createMock(ProductRepository::class);
+        $productRepository->expects($this->never())->method('get');
+
+        $helper = $this->partialHelper([
+            'getProductFromItem', 'getProductImage', 'formatDate', 'getDefineVendor',
+        ]);
+        $helper->method('formatDate')->willReturnArgument(0);
+        $helper->method('getProductImage')->willReturn('img');
+        $helper->method('getDefineVendor')->willReturn('vendor_attribute');
+        $helper->method('getProductFromItem')->willReturn(new DataObject([]));
+        $this->setProperty('productRepository', $productRepository, $helper);
+        $this->setProperty(
+            'productCollectionFactory',
+            $this->productCollectionFactoryReturning([$productA, $productB, $productC], 1),
+            $helper
+        );
+        $this->setProperty(
+            'categoryCollectionFactory',
+            $this->categoryCollectionFactoryReturning($categories, 1),
+            $helper
+        );
+
+        $skus  = ['SKU-A', 'SKU-B', 'SKU-C'];
+        $items = array_map(fn (string $sku) => $this->createQuoteCartItem(['sku' => $sku]), $skus);
+
+        $quote = $this->createPartialMockWithReflection(Quote::class, ['getAllItems']);
+        $quote->method('getAllItems')->willReturn($items);
+
+        $result = $helper->getCartItems($quote);
+
+        $this->assertSame(
+            [
+                [['category_id' => 3, 'category_name' => 'Three'], ['category_id' => 4, 'category_name' => 'Four']],
+                [['category_id' => 4, 'category_name' => 'Four'], ['category_id' => 5, 'category_name' => 'Five']],
+                [['category_id' => 3, 'category_name' => 'Three']],
+            ],
+            array_column($result, 'categories')
+        );
+        $this->assertSame($skus, array_column($result, 'sku'));
     }
 
     public function testGetCategoriesReturnsEmptyArrayForNullOrEmpty(): void
@@ -2565,5 +2725,54 @@ class EmailMarketingTest extends TestCase
 
         $this->assertInstanceOf(DataObject::class, $result);
         $this->assertSame([], $result->getData());
+    }
+
+    private function stubQuoteInto(): void
+    {
+        $connection = $this->createMock(AdapterInterface::class);
+        $connection->method('quoteInto')->willReturnCallback(
+            static fn ($text, $value) => str_replace('?', "'" . addslashes((string) $value) . "'", $text)
+        );
+        $resource = $this->createMock(ResourceConnection::class);
+        $resource->method('getConnection')->willReturn($connection);
+        $this->setProperty('resourceConnection', $resource);
+    }
+
+    public function testQueryExprCustomRangeUsesValidDates(): void
+    {
+        $this->stubQuoteInto();
+
+        $expr = $this->helper->queryExpr('custom', '2024-01-01', '2024-02-01', 'e');
+
+        $this->assertSame(
+            "DATE(e.created_at) >= '2024-01-01' AND DATE(e.created_at) <= '2024-02-01'",
+            (string) $expr
+        );
+    }
+
+    public function testQueryExprIgnoresInjectedTo(): void
+    {
+        $this->stubQuoteInto();
+
+        $expr = $this->helper->queryExpr('7', '', "2024-01-01' OR (SELECT SLEEP(5))-- ", 'e');
+
+        $this->assertStringNotContainsString('SLEEP', (string) $expr);
+        $this->assertStringNotContainsString('OR', (string) $expr);
+    }
+
+    public function testQueryExprIgnoresInjectedFromInCustomRange(): void
+    {
+        $this->stubQuoteInto();
+
+        $expr = $this->helper->queryExpr('custom', "2024-01-01' OR 1=1-- ", '2024-02-01');
+
+        $this->assertSame("DATE(main_table.created_at) <= '2024-02-01'", (string) $expr);
+    }
+
+    public function testQueryExprRejectsNonCanonicalDates(): void
+    {
+        $this->stubQuoteInto();
+
+        $this->assertSame('', (string) $this->helper->queryExpr('custom', '2024-1-1', '2024-02-30'));
     }
 }

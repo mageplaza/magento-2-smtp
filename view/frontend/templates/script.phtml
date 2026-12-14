@@ -24,7 +24,6 @@ use Mageplaza\Smtp\Block\Script;
 /** @var Script $block */
 $shopId        = $block->getHelperEmailMarketing()->getAppID();
 $isSuccessPage = $block->isSuccessPage();
-$customerData  = $block->getCustomerData();
 ?>
 <script>
     window.AVADA_EM                   = window.AVADA_EM || {};
@@ -33,11 +32,6 @@ $customerData  = $block->getCustomerData();
     window.AVADA_EM.isTrackingEnabled = Boolean(<?= /* @noEscape */ $block->getHelperEmailMarketing()->isTracking() ?>);
     window.AVADA_EM.template          = "<?= /* @noEscape */ "" ?>";
     window.AVADA_EM.currency          = "<?= /* @noEscape */ $block->getCurrencyCode() ?>";
-    window.AVADA_EM.customer          = {
-        email: "<?=  /* @noEscape */ $customerData['email'] ?>",
-        firstName: "<?=  /* @noEscape */ $customerData['firstname'] ?>",
-        lastName: "<?=  /* @noEscape */ $customerData['lastname'] ?>"
-    };
 </script>
 <!-- BEGIN AVADA EMAIL MARKETING SCRIPT-->
 <?php if ($isSuccessPage && $block->getCurrentOrder()) {
@@ -54,7 +48,7 @@ $customerData  = $block->getCustomerData();
             revenue: "<?=  /* @noEscape */ $grandTotal ?>",
             currency: "<?=  /* @noEscape */ $currencyCode ?>",
             checkoutId: "<?=  /* @noEscape */ $checkoutId ?>",
-            checkoutEmail: "<?=  /* @noEscape */ $email ?>"
+            checkoutEmail: "<?= /* @noEscape */ $block->escapeJs($email) ?>"
         };
     </script>
 <?php } ?>
@@ -76,4 +70,48 @@ $customerData  = $block->getCustomerData();
         window.AVADA_EM.template = "product";
     </script>
 <?php endif; ?>
-<script data-cfasync="false" type="text/javascript">(function(b){var s=document.createElement("script");s.type="text/javascript";s.async=true;s.src=b;var x=document.getElementsByTagName("script")[0];x.parentNode.insertBefore(s,x);})("https://app.avada.io/avada-sdk.min.js");</script>
+<script data-cfasync="false" type="text/javascript">
+    require(['Magento_Customer/js/customer-data'], function (customerData) {
+        var section = customerData.get('mp-smtp-customer'),
+            started = false;
+
+        function sync(data) {
+            window.AVADA_EM.customer = {
+                email: (data && data.email) || '',
+                firstName: (data && data.firstname) || '',
+                lastName: (data && data.lastname) || ''
+            };
+        }
+
+        function start() {
+            if (started) {
+                return;
+            }
+            started = true;
+            sync(section());
+            section.subscribe(sync);
+            (function (b) {
+                var s = document.createElement("script");
+                s.type = "text/javascript";
+                s.async = true;
+                s.src = b;
+                var x = document.getElementsByTagName("script")[0];
+                x.parentNode.insertBefore(s, x);
+            })("https://app.avada.io/avada-sdk.min.js");
+        }
+
+        customerData.getInitCustomerData().done(function () {
+            if (section() && section()['data_id']) {
+                start();
+            } else {
+                var subscription = section.subscribe(function (data) {
+                    if (data && data['data_id']) {
+                        subscription.dispose();
+                        start();
+                    }
+                });
+                customerData.reload(['mp-smtp-customer'], false);
+            }
+        });
+    });
+</script>

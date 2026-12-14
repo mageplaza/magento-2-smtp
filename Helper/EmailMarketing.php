@@ -28,12 +28,12 @@ use Magento\Bundle\Model\Product\Type as Bundle;
 use Magento\Catalog\Api\Data\ProductInterface;
 use Magento\Catalog\Helper\Data as CatalogHelper;
 use Magento\Catalog\Helper\Product\Configuration as CatalogConfiguration;
-use Magento\Catalog\Model\Category;
-use Magento\Catalog\Model\CategoryFactory;
+use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory as CategoryCollectionFactory;
 use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Type;
 use Magento\Catalog\Model\Product\Visibility;
 use Magento\Catalog\Model\ProductRepository;
+use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
 use Magento\ConfigurableProduct\Model\Product\Type\Configurable;
 use Magento\Customer\Model\Address\Config;
 use Magento\Customer\Model\Attribute;
@@ -113,6 +113,9 @@ class EmailMarketing extends Data
     const DELETE_URL          = self::API_URL . '/app/api/v1/checkouts?id=';
     const SYNC_CUSTOMER_URL   = self::API_URL . '/app/api/v1/customers/bulk';
     const SYNC_ORDER_URL      = self::API_URL . '/app/api/v1/orders/bulk';
+    const CONNECT_TIMEOUT     = 2;
+    const REQUEST_TIMEOUT     = 5;
+    const BULK_TIMEOUT        = 120;
     const PROXY_URL           = self::API_URL . '/app/api/v1/proxy/';
 
     /**
@@ -297,14 +300,39 @@ class EmailMarketing extends Data
     protected $isPUT = false;
 
     /**
+     * @var int
+     */
+    protected $timeout = self::REQUEST_TIMEOUT;
+
+    /**
      * @var string
      */
     protected $smtpVersion = '';
 
     /**
-     * @var CategoryFactory
+     * @var CategoryCollectionFactory
      */
-    protected $categoryFactory;
+    protected $categoryCollectionFactory;
+
+    /**
+     * @var ProductCollectionFactory
+     */
+    protected $productCollectionFactory;
+
+    /**
+     * @var bool
+     */
+    protected $isBatchLoading = false;
+
+    /**
+     * @var array
+     */
+    protected $productsBySku = [];
+
+    /**
+     * @var array
+     */
+    protected $categoryRows = [];
 
     /**
      * @var Configurable
@@ -359,7 +387,8 @@ class EmailMarketing extends Data
      * @param ItemFactory $quoteItemFactory
      * @param ComponentRegistrarInterface $componentRegistrar
      * @param ReadFactory $readFactory
-     * @param CategoryFactory $categoryFactory
+     * @param CategoryCollectionFactory $categoryCollectionFactory
+     * @param ProductCollectionFactory $productCollectionFactory
      * @param Configurable $configurable
      * @param Grouped $grouped
      * @param Bundle $bundle
@@ -400,7 +429,8 @@ class EmailMarketing extends Data
         ItemFactory $quoteItemFactory,
         ComponentRegistrarInterface $componentRegistrar,
         ReadFactory $readFactory,
-        CategoryFactory $categoryFactory,
+        CategoryCollectionFactory $categoryCollectionFactory,
+        ProductCollectionFactory $productCollectionFactory,
         Configurable $configurable,
         Grouped $grouped,
         Bundle $bundle
@@ -434,7 +464,8 @@ class EmailMarketing extends Data
         $this->quoteItemFactory           = $quoteItemFactory;
         $this->componentRegistrar         = $componentRegistrar;
         $this->readFactory                = $readFactory;
-        $this->categoryFactory            = $categoryFactory;
+        $this->categoryCollectionFactory  = $categoryCollectionFactory;
+        $this->productCollectionFactory   = $productCollectionFactory;
         $this->configurable               = $configurable;
         $this->grouped                    = $grouped;
         $this->bundle                     = $bundle;
@@ -448,6 +479,9 @@ class EmailMarketing extends Data
     public function initCurl()
     {
         $this->_curl = $this->curlFactory->create();
+        $this->_curl->setOption(CURLOPT_CONNECTTIMEOUT, self::CONNECT_TIMEOUT);
+        $this->_curl->setTimeout($this->timeout);
+        $this->timeout = self::REQUEST_TIMEOUT;
 
         if ($this->isPUT) {
             $this->_curl->setOption(CURLOPT_CUSTOMREQUEST, 'PUT');
@@ -1137,6 +1171,65 @@ class EmailMarketing extends Data
      */
     public function getCartItems($object)
     {
+        $this->isBatchLoading = true;
+
+        try {
+            $this->preloadCartProducts($object);
+
+            return $this->buildCartItems($object);
+        } finally {
+            $this->isBatchLoading = false;
+            $this->productsBySku  = [];
+            $this->categoryRows   = [];
+        }
+    }
+
+    /**
+     * @param Quote|Shipment|Creditmemo|Order $object
+     *
+     * @return void
+     */
+    protected function preloadCartProducts($object)
+    {
+        $skus = [];
+        foreach ($object->getAllItems() as $item) {
+            if ($item->getParentItemId()) {
+                continue;
+            }
+
+            $skus[] = $item->getData('product_type') === Type::TYPE_BUNDLE
+                ? $this->getProductFromItem($item)->getSku()
+                : $item->getData('sku');
+        }
+
+        $skus = array_values(array_unique(array_filter($skus)));
+        if (!$skus) {
+            return;
+        }
+
+        $categoryIds = [];
+        $collection  = $this->productCollectionFactory->create();
+        $collection->addAttributeToSelect('*')->addFieldToFilter('sku', ['in' => $skus]);
+        $collection->addCategoryIds();
+        foreach ($collection as $product) {
+            $this->productsBySku[strtolower((string) $product->getSku())] = $product;
+            foreach ((array) $product->getCategoryIds() as $categoryId) {
+                $categoryIds[$categoryId] = $categoryId;
+            }
+        }
+
+        $this->loadCategoryRows($categoryIds);
+    }
+
+    /**
+     * @param Quote|Shipment|Creditmemo|Order $object
+     *
+     * @return array
+     * @throws LocalizedException
+     * @throws NoSuchEntityException
+     */
+    protected function buildCartItems($object)
+    {
         $items   = [];
         $isQuote = $object instanceof Quote;
 
@@ -1174,8 +1267,9 @@ class EmailMarketing extends Data
             $sku      = $isBundle ? $product->getSku() : $item->getData('sku');
             $products = $this->getProductBySku($item, $sku);
 
-            if (is_object($products->getCustomAttribute($this->getDefineVendor()))) {
-                $vendorValue = $products->getAttributeText($this->getDefineVendor());
+            $vendorAttribute = (string) $this->getDefineVendor();
+            if ($vendorAttribute !== '' && is_object($products->getCustomAttribute($vendorAttribute))) {
+                $vendorValue = $products->getAttributeText($vendorAttribute);
             } else {
                 $vendorValue = '';
             }
@@ -1722,6 +1816,8 @@ class EmailMarketing extends Data
      */
     public function syncCustomers($data)
     {
+        $this->timeout = self::BULK_TIMEOUT;
+
         return $this->sendRequest($data, self::SYNC_CUSTOMER_URL, '', '', false, true);
     }
 
@@ -1733,6 +1829,8 @@ class EmailMarketing extends Data
      */
     public function syncOrders($data)
     {
+        $this->timeout = self::BULK_TIMEOUT;
+
         return $this->sendRequest($data, self::SYNC_ORDER_URL, '', '', false, true);
     }
 
@@ -1778,6 +1876,18 @@ class EmailMarketing extends Data
     }
 
     /**
+     * @param string|null $date
+     *
+     * @return string
+     */
+    private function normalizeDate($date)
+    {
+        $parsed = \DateTime::createFromFormat('!Y-m-d', (string) $date);
+
+        return $parsed && $parsed->format('Y-m-d') === $date ? $date : '';
+    }
+
+    /**
      * @param string $daysRange
      * @param string $from
      * @param string $to
@@ -1791,19 +1901,20 @@ class EmailMarketing extends Data
             $from = date('Y-m-d', time() - (int) $daysRange * 24 * 60 * 60);
         }
 
-        $queryExpr = '';
+        $from       = $this->normalizeDate($from);
+        $to         = $this->normalizeDate($to);
+        $connection = $this->resourceConnection->getConnection();
+        $conditions = [];
 
         if ($from) {
-            $queryExpr = new Zend_Db_Expr("DATE({$pre}.created_at) >= '{$from}'");
+            $conditions[] = $connection->quoteInto("DATE({$pre}.created_at) >= ?", $from);
         }
 
         if ($to) {
-            $queryExpr = new Zend_Db_Expr("DATE({$pre}.created_at) <= '{$to}'");
+            $conditions[] = $connection->quoteInto("DATE({$pre}.created_at) <= ?", $to);
         }
 
-        if ($from && $to) {
-            $queryExpr = new Zend_Db_Expr("DATE({$pre}.created_at) >= '{$from}' AND DATE({$pre}.created_at) <= '{$to}'");
-        }
+        $queryExpr = $conditions ? new Zend_Db_Expr(implode(' AND ', $conditions)) : '';
 
         return $queryExpr;
     }
@@ -1914,17 +2025,41 @@ class EmailMarketing extends Data
         $categories = [];
 
         if ($categoryIds) {
+            $rows = $this->loadCategoryRows($categoryIds);
             foreach ($categoryIds as $categoryId) {
-                /** @var Category $category */
-                $category     = $this->categoryFactory->create()->load($categoryId);
-                $categories[] = [
+                $categories[] = $rows[$categoryId] ?? ['category_id' => null, 'category_name' => null];
+            }
+        }
+
+        return $categories;
+    }
+
+    /**
+     * @param array $categoryIds
+     *
+     * @return array
+     */
+    protected function loadCategoryRows($categoryIds)
+    {
+        $rows    = $this->categoryRows;
+        $missing = array_diff($categoryIds, array_keys($rows));
+        if ($missing) {
+            $collection = $this->categoryCollectionFactory->create()
+                ->addAttributeToSelect('name')
+                ->addIdFilter($missing);
+            foreach ($collection as $category) {
+                $rows[$category->getId()] = [
                     'category_id'   => $category->getId(),
                     'category_name' => $category->getName()
                 ];
             }
         }
 
-        return $categories;
+        if ($this->isBatchLoading) {
+            $this->categoryRows = $rows;
+        }
+
+        return $rows;
     }
 
     /**
@@ -1967,7 +2102,7 @@ class EmailMarketing extends Data
     public function getProductBySku($item, $sku)
     {
         try {
-            $products   = $this->productRepository->get($sku);
+            $products   = $this->productsBySku[strtolower((string) $sku)] ?? $this->productRepository->get($sku);
             $buyRequest = $item->getBuyRequest();
             if ($buyRequest && (int) $products->getVisibility() === Visibility::VISIBILITY_NOT_VISIBLE) {
                 if ($buyRequest->getData('super_product_config')) {

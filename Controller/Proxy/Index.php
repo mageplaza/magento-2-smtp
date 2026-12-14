@@ -24,6 +24,7 @@ namespace Mageplaza\Smtp\Controller\Proxy;
 use Exception;
 use Magento\Framework\App\Action\Action;
 use Magento\Framework\App\Action\Context;
+use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Framework\App\ResponseInterface;
 use Magento\Framework\Controller\Result\RawFactory;
 use Magento\Framework\Controller\ResultInterface;
@@ -34,7 +35,7 @@ use Mageplaza\Smtp\Helper\EmailMarketing;
  * Class Index
  * @package Mageplaza\Smtp\Controller\Proxy
  */
-class Index extends Action
+class Index extends Action implements HttpGetActionInterface
 {
     /**
      * @var EmailMarketing
@@ -64,6 +65,15 @@ class Index extends Action
         parent::__construct($context);
     }
 
+    const PATH_PATTERN = '#^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)*\z#';
+
+    const ALLOWED_TYPES = [
+        'application/json',
+        'text/javascript',
+        'application/javascript',
+        'text/css'
+    ];
+
     /**
      * @return ResponseInterface|ResultInterface
      */
@@ -72,6 +82,12 @@ class Index extends Action
         try {
             $params = $this->getRequest()->getParams();
             $url    = EmailMarketing::PROXY_URL;
+            if ((isset($params['path']) && !$this->isValidPath($params['path']))
+                || (isset($params['type']) && !$this->isAllowedType($params['type']))
+            ) {
+                return $this->getResponse()->representJson(Data::jsonEncode([]));
+            }
+
             if (isset($params['path'])) {
                 $url = EmailMarketing::PROXY_URL . $params['path'];
             }
@@ -89,5 +105,25 @@ class Index extends Action
         }
 
         return $this->getResponse()->representJson(Data::jsonEncode($response));
+    }
+
+    /**
+     * @param mixed $path
+     *
+     * @return bool
+     */
+    protected function isValidPath($path)
+    {
+        return is_string($path) && preg_match(self::PATH_PATTERN, $path) === 1;
+    }
+
+    /**
+     * @param mixed $type
+     *
+     * @return bool
+     */
+    protected function isAllowedType($type)
+    {
+        return is_string($type) && in_array($type, self::ALLOWED_TYPES, true);
     }
 }

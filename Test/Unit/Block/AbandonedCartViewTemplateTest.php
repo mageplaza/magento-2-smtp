@@ -1,5 +1,4 @@
-<?xml version="1.0"?>
-<!--
+<?php
 /**
  * Mageplaza
  *
@@ -19,9 +18,19 @@
  * @copyright   Copyright (c) Mageplaza (https://www.mageplaza.com/)
  * @license     https://www.mageplaza.com/LICENSE.txt
  */
--->
-<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:Event/etc/events.xsd">
-    <event name="customer_login">
-        <observer name="customer_login_success" instance="Mageplaza\Smtp\Observer\Customer\LoginSuccess" />
-    </event>
-</config>
+declare(strict_types=1);
+
+namespace Mageplaza\Smtp\Test\Unit\Block;
+
+use PHPUnit\Framework\TestCase;
+
+class AbandonedCartViewTemplateTest extends TestCase
+{
+    public function testAdminViewDoesNotRenderRecoveryLink(): void
+    {
+        $template = file_get_contents(dirname(__DIR__, 3) . '/view/adminhtml/templates/view.phtml');
+
+        $this->assertStringNotContainsString('getRecoveryUrl', $template);
+        $this->assertStringNotContainsString('recovery_link', $template);
+    }
+}

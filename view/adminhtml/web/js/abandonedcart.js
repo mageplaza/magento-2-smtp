@@ -34,8 +34,7 @@ define([
          */
         initObserve: function () {
             var self = this,
-                popupSendEmailElement = $('#popup-send-email'),
-                copyElement = $('#copy');
+                popupSendEmailElement = $('#popup-send-email');
 
             $("#send").click(function () {
                 $('#popup-send-email-details').show();
@@ -70,24 +69,6 @@ define([
                 this.hide();
             });
 
-            copyElement.click(function () {
-               self.copyToClipboard();
-               $('#link-tooltip').text(self.options.copied_message);
-
-            });
-
-            copyElement.mouseout(function () {
-                $('#link-tooltip').text(self.options.tooltip);
-            })
-
-        },
-        copyToClipboard: function(){
-            var temp = $('<input>');
-
-            $('body').append(temp);
-            temp.val($('#recovery_link > span').text()).select();
-            document.execCommand('copy');
-            temp.remove();
         },
 
         /**
