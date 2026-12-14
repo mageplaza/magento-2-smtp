@@ -1264,7 +1264,7 @@ class EmailMarketingTest extends TestCase
     }
 
 
-    private function createCartItemsHelper(): EmailMarketing&MockObject
+    private function createCartItemsHelper(?string $vendorAttribute = 'vendor_attribute'): EmailMarketing&MockObject
     {
         $helper = $this->partialHelper([
             'getProductFromItem', 'getProductImage', 'formatDate', 'getCategories',
@@ -1273,7 +1273,7 @@ class EmailMarketingTest extends TestCase
         $helper->method('formatDate')->willReturnArgument(0);
         $helper->method('getCategories')->willReturn([]);
         $helper->method('getProductImage')->willReturn('https://x.test/img.jpg');
-        $helper->method('getDefineVendor')->willReturn('vendor_attribute');
+        $helper->method('getDefineVendor')->willReturn($vendorAttribute);
 
         $product = $this->createPartialMockWithReflection(Product::class, ['getSku', 'getProductUrl', 'getCategoryIds']);
         $product->method('getSku')->willReturn('SKU-1');
@@ -1453,6 +1453,30 @@ class EmailMarketingTest extends TestCase
 
         $quote = $this->createPartialMockWithReflection(Quote::class, ['getAllItems']);
         $quote->method('getAllItems')->willReturn([$item]);
+
+        $result = $helper->getCartItems($quote);
+
+        $this->assertSame('', $result[0]['vendor']);
+    }
+
+    public function testGetCartItemsSkipsVendorLookupWhenVendorAttributeNotConfigured(): void
+    {
+        $helper = $this->createCartItemsHelper(null);
+
+        $skuProduct = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getProductUrl', 'getCategoryIds', 'getCustomAttribute'])
+            ->getMock();
+        $skuProduct->method('getProductUrl')->willReturn('https://x.test/sku');
+        $skuProduct->method('getCategoryIds')->willReturn([1]);
+        $skuProduct->expects($this->never())->method('getCustomAttribute');
+        $helper->method('getProductBySku')->willReturn($skuProduct);
+
+        $quote = $this->getMockBuilder(Quote::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getAllItems'])
+            ->getMock();
+        $quote->method('getAllItems')->willReturn([$this->createQuoteCartItem([])]);
 
         $result = $helper->getCartItems($quote);
 

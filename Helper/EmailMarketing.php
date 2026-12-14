@@ -1267,8 +1267,9 @@ class EmailMarketing extends Data
             $sku      = $isBundle ? $product->getSku() : $item->getData('sku');
             $products = $this->getProductBySku($item, $sku);
 
-            if (is_object($products->getCustomAttribute($this->getDefineVendor()))) {
-                $vendorValue = $products->getAttributeText($this->getDefineVendor());
+            $vendorAttribute = (string) $this->getDefineVendor();
+            if ($vendorAttribute !== '' && is_object($products->getCustomAttribute($vendorAttribute))) {
+                $vendorValue = $products->getAttributeText($vendorAttribute);
             } else {
                 $vendorValue = '';
             }
