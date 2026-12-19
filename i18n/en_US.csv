@@ -281,3 +281,4 @@ resolve failed,resolve failed
 "This email log no longer exists.","This email log no longer exists."
 "Please enter the password to test a host, port or username that has not been saved.","Please enter the password to test a host, port or username that has not been saved."
 "This link has expired or has already been used.","This link has expired or has already been used."
+"Personal Outlook.com and Hotmail accounts no longer accept password (Basic) authentication over SMTP, and the OAuth2 option in this extension only supports Microsoft 365 work or school mailboxes. For a Microsoft 365 mailbox, use the Office365 preset instead.","Personal Outlook.com and Hotmail accounts no longer accept password (Basic) authentication over SMTP, and the OAuth2 option in this extension only supports Microsoft 365 work or school mailboxes. For a Microsoft 365 mailbox, use the Office365 preset instead."
