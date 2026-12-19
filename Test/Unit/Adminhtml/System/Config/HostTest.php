@@ -114,6 +114,16 @@ class HostTest extends TestCase
         );
     }
 
+    public function testGetOptionProviderPersonalOutlookPresetsCarryUnsupportedNote(): void
+    {
+        $result = $this->createSut()->getOptionProvider();
+
+        foreach (['hotmail', 'outlook'] as $key) {
+            $this->assertSame('smtp-mail.outlook.com', $result[$key]['info']['host']);
+            $this->assertInstanceOf(Phrase::class, $result[$key]['note']['global']);
+        }
+    }
+
     public function testGetOptionProviderOffice365CarriesOauth2Note(): void
     {
         $result = $this->createSut()->getOptionProvider();

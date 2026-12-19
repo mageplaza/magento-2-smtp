@@ -294,6 +294,9 @@ class Host extends Field
                     'host'     => 'smtp-mail.outlook.com',
                     'port'     => '587',
                     'protocol' => 'tls'
+                ],
+                'note'  => [
+                    'global' => __('Personal Outlook.com and Hotmail accounts no longer accept password (Basic) authentication over SMTP, and the OAuth2 option in this extension only supports Microsoft 365 work or school mailboxes. For a Microsoft 365 mailbox, use the Office365 preset instead.')
                 ]
             ],
             'mailcom'     => [
@@ -338,6 +341,9 @@ class Host extends Field
                     'host'     => 'smtp-mail.outlook.com',
                     'port'     => '587',
                     'protocol' => 'tls'
+                ],
+                'note'  => [
+                    'global' => __('Personal Outlook.com and Hotmail accounts no longer accept password (Basic) authentication over SMTP, and the OAuth2 option in this extension only supports Microsoft 365 work or school mailboxes. For a Microsoft 365 mailbox, use the Office365 preset instead.')
                 ]
             ],
             'yahoo'       => [
