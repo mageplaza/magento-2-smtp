@@ -110,6 +110,28 @@ class AbandonedCartTest extends TestCase
     }
 
 
+    public function testGetProductUrlReturnsUrlForVisibleProduct(): void
+    {
+        $product = $this->createMock(Product::class);
+        $product->method('isVisibleInSiteVisibility')->willReturn(true);
+        $product->method('getProductUrl')->willReturn('https://example.com/bag.html');
+        $item = $this->createMock(Item::class);
+        $item->method('getProduct')->willReturn($product);
+
+        $this->assertSame('https://example.com/bag.html', $this->block->getProductUrl($item));
+    }
+
+    public function testGetProductUrlReturnsEmptyForNotVisibleIndividuallyProduct(): void
+    {
+        $product = $this->createMock(Product::class);
+        $product->method('isVisibleInSiteVisibility')->willReturn(false);
+        $product->expects($this->never())->method('getProductUrl');
+        $item = $this->createMock(Item::class);
+        $item->method('getProduct')->willReturn($product);
+
+        $this->assertSame('', $this->block->getProductUrl($item));
+    }
+
     public function testGetHelperEmailMarketingReturnsInjectedInstance(): void
     {
         $this->assertSame($this->helperEmailMarketing, $this->block->getHelperEmailMarketing());

@@ -130,6 +130,21 @@ class AbandonedCart extends Template
     }
 
     /**
+     * @param Item $item
+     *
+     * @return string
+     */
+    public function getProductUrl(Item $item)
+    {
+        $product = $item->getProduct();
+        if (!$product || !$product->isVisibleInSiteVisibility()) {
+            return '';
+        }
+
+        return (string) $product->getProductUrl();
+    }
+
+    /**
      * Get subtotal in quote
      *
      * @param bool $inclTax
