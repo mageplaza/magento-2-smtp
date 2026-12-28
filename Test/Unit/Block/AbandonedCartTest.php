@@ -24,7 +24,9 @@ namespace Mageplaza\Smtp\Test\Unit\Block;
 
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Block\Product\Context;
+use Magento\Catalog\Helper\Image;
 use Magento\Catalog\Model\Product;
+use Magento\Catalog\Model\Product\Configuration\Item\ItemResolverInterface;
 use Magento\Directory\Model\PriceCurrency;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\TestFramework\Unit\Helper\MockCreationTrait;
@@ -32,6 +34,7 @@ use Magento\Framework\UrlInterface;
 use Magento\Quote\Model\Quote;
 use Magento\Quote\Model\Quote\Address;
 use Magento\Quote\Model\Quote\Item;
+use Magento\Quote\Model\Quote\Item\Option;
 use Magento\Quote\Model\QuoteFactory;
 use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
@@ -40,6 +43,7 @@ use Magento\Tax\Model\Config;
 use Mageplaza\Smtp\Block\AbandonedCart;
 use Mageplaza\Smtp\Helper\EmailMarketing;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -55,6 +59,8 @@ class AbandonedCartTest extends TestCase
     private EmailMarketing&MockObject $helperEmailMarketing;
     private StoreManagerInterface&MockObject $storeManager;
     private TaxHelper&MockObject $taxHelper;
+    private Image&MockObject $imageHelper;
+    private ItemResolverInterface&MockObject $itemResolver;
 
     private AbandonedCart $block;
 
@@ -66,6 +72,10 @@ class AbandonedCartTest extends TestCase
         $this->context = $this->createMock(Context::class);
         $this->context->method('getTaxData')->willReturn($this->taxHelper);
         $this->context->method('getStoreManager')->willReturn($this->storeManager);
+
+        $this->imageHelper = $this->createMock(Image::class);
+        $this->context->method('getImageHelper')->willReturn($this->imageHelper);
+        $this->itemResolver = $this->createMock(ItemResolverInterface::class);
 
         $this->productRepository = $this->createMock(ProductRepositoryInterface::class);
         $this->priceCurrency = $this->createMock(PriceCurrency::class);
@@ -80,8 +90,22 @@ class AbandonedCartTest extends TestCase
             $this->productRepository,
             $this->priceCurrency,
             $this->quoteFactory,
-            $this->helperEmailMarketing
+            $this->helperEmailMarketing,
+            [],
+            $this->itemResolver
         );
+    }
+
+    private function createGroupedItem(Product $child, Product $parent): Item&MockObject
+    {
+        $option = $this->createMock(Option::class);
+        $option->method('getProduct')->willReturn($parent);
+        $item = $this->createPartialMockWithReflection(Item::class, ['getProduct', 'getOptionByCode', 'getProductId']);
+        $item->method('getProduct')->willReturn($child);
+        $item->method('getOptionByCode')->with('product_type')->willReturn($option);
+        $item->method('getProductId')->willReturn(10);
+
+        return $item;
     }
 
     private function stubQuoteLoad(Quote $loadedQuote, int $quoteId): void
@@ -130,6 +154,31 @@ class AbandonedCartTest extends TestCase
         $item->method('getProduct')->willReturn($product);
 
         $this->assertSame('', $this->block->getProductUrl($item));
+    }
+
+    public function testGetProductUrlReturnsParentUrlForGroupedChild(): void
+    {
+        $child = $this->createMock(Product::class);
+        $child->method('isVisibleInSiteVisibility')->willReturn(false);
+        $child->expects($this->never())->method('getProductUrl');
+        $parent = $this->createMock(Product::class);
+        $parent->method('isVisibleInSiteVisibility')->willReturn(true);
+        $parent->method('getProductUrl')->willReturn('https://example.com/set.html');
+
+        $this->assertSame(
+            'https://example.com/set.html',
+            $this->block->getProductUrl($this->createGroupedItem($child, $parent))
+        );
+    }
+
+    public function testGetProductUrlReturnsEmptyWhenGroupedParentNotVisible(): void
+    {
+        $child = $this->createMock(Product::class);
+        $parent = $this->createMock(Product::class);
+        $parent->method('isVisibleInSiteVisibility')->willReturn(false);
+        $parent->expects($this->never())->method('getProductUrl');
+
+        $this->assertSame('', $this->block->getProductUrl($this->createGroupedItem($child, $parent)));
     }
 
     public function testGetHelperEmailMarketingReturnsInjectedInstance(): void
@@ -239,6 +288,50 @@ class AbandonedCartTest extends TestCase
             'https://x/media/catalog/product/subdir/img.jpg',
             $this->block->getProductImage($item)
         );
+    }
+
+    public function testGetProductImageUsesResolvedProductForGroupedChild(): void
+    {
+        $child = $this->createMock(Product::class);
+        $parent = $this->createMock(Product::class);
+        $parent->method('getId')->willReturn(20);
+        $item = $this->createGroupedItem($child, $parent);
+        $this->itemResolver->expects($this->once())->method('getFinalProduct')->with($item)->willReturn($parent);
+
+        $loadedParent = $this->createMock(Product::class);
+        $loadedParent->method('getImage')->willReturn('/s/e/set.jpg');
+        $this->productRepository->expects($this->once())->method('getById')->with(20)->willReturn($loadedParent);
+
+        $store = $this->createMock(Store::class);
+        $store->method('getBaseUrl')->with(UrlInterface::URL_TYPE_MEDIA)->willReturn('https://x/media/');
+        $this->storeManager->method('getStore')->willReturn($store);
+
+        $this->assertSame('https://x/media/catalog/product/s/e/set.jpg', $this->block->getProductImage($item));
+    }
+
+    #[DataProvider('emptyImageProvider')]
+    public function testGetProductImageReturnsPlaceholderWhenProductHasNoImage(?string $image): void
+    {
+        $item = $this->createPartialMockWithReflection(Item::class, ['getProductId']);
+        $item->method('getProductId')->willReturn(10);
+        $this->itemResolver->expects($this->never())->method('getFinalProduct');
+
+        $product = $this->createMock(Product::class);
+        $product->method('getImage')->willReturn($image);
+        $this->productRepository->method('getById')->with(10)->willReturn($product);
+        $this->imageHelper->expects($this->once())->method('getDefaultPlaceholderUrl')
+            ->with('image')->willReturn('https://x/static/placeholder/image.jpg');
+
+        $this->assertSame('https://x/static/placeholder/image.jpg', $this->block->getProductImage($item));
+    }
+
+    public static function emptyImageProvider(): array
+    {
+        return [
+            'null' => [null],
+            'empty string' => [''],
+            'no_selection' => ['no_selection'],
+        ];
     }
 
     public function testGetProductImageReturnsNullWhenProductNotFound(): void

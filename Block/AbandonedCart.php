@@ -23,8 +23,11 @@ namespace Mageplaza\Smtp\Block;
 
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Block\Product\Context;
+use Magento\Catalog\Helper\Image;
 use Magento\Catalog\Model\Product;
+use Magento\Catalog\Model\Product\Configuration\Item\ItemResolverInterface;
 use Magento\Directory\Model\PriceCurrency;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\UrlInterface;
 use Magento\Framework\View\Element\Template;
@@ -68,6 +71,16 @@ class AbandonedCart extends Template
     protected $helperEmailMarketing;
 
     /**
+     * @var Image
+     */
+    protected $imageHelper;
+
+    /**
+     * @var ItemResolverInterface
+     */
+    protected $itemResolver;
+
+    /**
      * AbandonedCart constructor.
      *
      * @param Context $context
@@ -76,6 +89,7 @@ class AbandonedCart extends Template
      * @param QuoteFactory $quoteFactory
      * @param EmailMarketing $helperEmailMarketing
      * @param array $data
+     * @param ItemResolverInterface|null $itemResolver
      */
     public function __construct(
         Context $context,
@@ -83,13 +97,16 @@ class AbandonedCart extends Template
         PriceCurrency $priceCurrency,
         QuoteFactory $quoteFactory,
         EmailMarketing $helperEmailMarketing,
-        array $data = []
+        array $data = [],
+        ?ItemResolverInterface $itemResolver = null
     ) {
         $this->_productRepository = $productRepository;
         $this->priceCurrency = $priceCurrency;
         $this->taxHelper = $context->getTaxData();
         $this->quoteFactory = $quoteFactory;
         $this->helperEmailMarketing = $helperEmailMarketing;
+        $this->imageHelper = $context->getImageHelper();
+        $this->itemResolver = $itemResolver ?: ObjectManager::getInstance()->get(ItemResolverInterface::class);
         parent::__construct($context, $data);
     }
 
@@ -132,11 +149,23 @@ class AbandonedCart extends Template
     /**
      * @param Item $item
      *
+     * @return Product|null
+     */
+    protected function getGroupedProduct(Item $item)
+    {
+        $option = $item->getOptionByCode('product_type');
+
+        return $option ? $option->getProduct() : null;
+    }
+
+    /**
+     * @param Item $item
+     *
      * @return string
      */
     public function getProductUrl(Item $item)
     {
-        $product = $item->getProduct();
+        $product = $this->getGroupedProduct($item) ?: $item->getProduct();
         if (!$product || !$product->isVisibleInSiteVisibility()) {
             return '';
         }
@@ -185,13 +214,20 @@ class AbandonedCart extends Template
      */
     public function getProductImage(Item $item)
     {
-        $productId = $item->getProductId();
+        $productId = $this->getGroupedProduct($item)
+            ? $this->itemResolver->getFinalProduct($item)->getId()
+            : $item->getProductId();
         try {
             /** @var Product $product */
             $product = $this->_productRepository->getById($productId);
+            $image   = $product->getImage();
+            if (!$image || $image === 'no_selection') {
+                return $this->imageHelper->getDefaultPlaceholderUrl('image');
+            }
+
             /** @var Store $store */
             $store    = $this->_storeManager->getStore();
-            $imageUrl = $store->getBaseUrl(UrlInterface::URL_TYPE_MEDIA) . 'catalog/product' . $product->getImage();
+            $imageUrl = $store->getBaseUrl(UrlInterface::URL_TYPE_MEDIA) . 'catalog/product' . $image;
 
             return str_replace('\\', '/', $imageUrl);
         } catch (NoSuchEntityException $e) {
