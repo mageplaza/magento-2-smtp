@@ -44,9 +44,13 @@ $itemCollection = $block->getProductCollection();
             </td>
             <td class="item-info">
                 <p class="product-name">
-                    <a href="<?= $block->escapeUrl($item->getProduct()->getProductUrl()) ?>" target="_blank">
+                    <?php if ($productUrl = $block->getProductUrl($item)): ?>
+                        <a href="<?= $block->escapeUrl($productUrl) ?>" target="_blank">
+                            <?= $block->escapeHtml($item->getName()) ?>
+                        </a>
+                    <?php else: ?>
                         <?= $block->escapeHtml($item->getName()) ?>
-                    </a>
+                    <?php endif; ?>
                 </p>
                 <p>
                     <span><?= $block->escapeHtml(__('SKU'))?>:</span>
